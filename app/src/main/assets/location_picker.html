@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://tile.openstreetmap.org https://tile-a.openstreetmap.fr; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px system-ui, sans-serif; color: #292520; }
+  #map { position: fixed; inset: 0; background: #c4d8df; overflow: hidden; touch-action: none; }
+  #offline { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #tiles, #tiles img { position: absolute; pointer-events: none; user-select: none; }
+  #tiles { inset: 0; }
+  #tiles img { width: 256px; height: 256px; visibility: hidden; }
+  #tiles img.loaded { visibility: visible; }
+  #marker { position: absolute; left: 50%; top: 50%; width: 17px; height: 17px; border-radius: 50%;
+            transform: translate(-50%,-50%); background: #962e25; border: 3px solid white;
+            box-shadow: 0 0 0 1px #53221c, 0 1px 4px #292520aa; pointer-events: none; }
+  #info { position: absolute; left: 8px; bottom: 29px; padding: 5px 9px; border-radius: 5px;
+          background: #fffdf5ee; pointer-events: none; }
+  #credit { position: absolute; right: 0; bottom: 0; max-width: 100%; padding: 3px 6px;
+            font-size: 10px; background: #fffdf5ee; color: #292520; text-decoration: underline; }
+  #map-status { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 65px); pointer-events: none; }
+  #notice { padding: 5px 9px; border-radius: 5px; background: #fffdf5ee; }
+  #overview { width: auto; height: 36px; margin-top: 4px; padding: 0 9px; font-size: 13px; pointer-events: auto; }
+  #zoom { position: absolute; right: 8px; top: 8px; display: grid; gap: 4px; }
+  button { width: 44px; height: 44px; border: 1px solid #c5b28f; border-radius: 6px; background: #fffdf5;
+           font-size: 23px; color: #292520; }
+</style>
+</head>
+<body>
+<div id="map" aria-label="选点地图">
+  <canvas id="offline" aria-hidden="true"></canvas>
+  <div id="tiles" aria-hidden="true"></div>
+  <div id="marker" aria-hidden="true"></div>
+  <div id="info"></div>
+  <div id="map-status">
+    <div id="notice" role="status">正在加载底图…</div>
+    <button type="button" id="overview" hidden>缩小看离线概览</button>
+  </div>
+  <a id="credit" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
+  <div id="zoom">
+    <button type="button" id="plus" aria-label="放大地图">+</button>
+    <button type="button" id="minus" aria-label="缩小地图">−</button>
+  </div>
+</div>
+<script>
+  const map = document.querySelector('#map');
+  const tiles = document.querySelector('#tiles');
+  const notice = document.querySelector('#notice');
+  const overview = document.querySelector('#overview');
+  const info = document.querySelector('#info');
+  const credit = document.querySelector('#credit');
+  const canvas = document.querySelector('#offline');
+  const paint = canvas.getContext('2d');
+  const tileSize = 256;
+  const rendered = new Map();
+  const pointers = new Map();
+  const tileSources = ['https://tile.openstreetmap.org/', 'https://tile-a.openstreetmap.fr/hot/'];
+  let zoom = 4, x = 0, y = 0, moved = false, original = [];
+  let land = [], cities = [], source = 0, loadTimer;
+  let pinchDistance = 0, tapId = -1, tapStartX = 0, tapStartY = 0;
+  const maxLatitude = 85.05112878;
+  const world = () => tileSize * 2 ** zoom;
+  const wrap = (value, size) => ((value % size) + size) % size;
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+  function project(longitude, latitude) {
+    const radians = clamp(latitude, -maxLatitude, maxLatitude) * Math.PI / 180;
+    return [(longitude + 180) / 360, (1 - Math.asinh(Math.tan(radians)) / Math.PI) / 2];
+  }
+
+  function setInitialPosition(latitude, longitude, level, outlines, presets) {
+    original = [latitude, longitude];
+    moved = false;
+    zoom = level;
+    land = outlines.map(ring => {
+      const points = ring.map(([lon, lat]) => project(lon, lat));
+      const xs = points.map(point => point[0]);
+      const ys = points.map(point => point[1]);
+      return {points, west: Math.min(...xs), east: Math.max(...xs), north: Math.min(...ys), south: Math.max(...ys)};
+    });
+    cities = presets.map(([name, lat, lon]) => [name, ...project(lon, lat)]);
+    const center = project(longitude, latitude);
+    x = center[0] * world();
+    y = center[1] * world();
+    render();
+    return true;
+  }
+
+  function getSelection() {
+    let latitude = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / world()))) * 180 / Math.PI;
+    let longitude = x / world() * 360 - 180;
+    if (!moved && original.length) [latitude, longitude] = original;
+    return [latitude.toFixed(6), longitude.toFixed(6), !moved, zoom];
+  }
+
+  function drawOffline(left, top) {
+    const width = map.clientWidth;
+    const height = map.clientHeight;
+    const density = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * density) || canvas.height !== Math.round(height * density)) {
+      canvas.width = Math.round(width * density);
+      canvas.height = Math.round(height * density);
+    }
+    paint.setTransform(density, 0, 0, density, 0, 0);
+    paint.fillStyle = '#c4d8df';
+    paint.fillRect(0, 0, width, height);
+    paint.fillStyle = '#e4dfc9';
+    const scale = world();
+    for (const wrapOffset of [-scale, 0, scale]) {
+      const origin = wrapOffset - left;
+      for (const ring of land) {
+        if (ring.west * scale + origin > width || ring.east * scale + origin < 0
+            || ring.north * scale - top > height || ring.south * scale - top < 0) continue;
+        paint.beginPath();
+        paint.moveTo(ring.points[0][0] * scale + origin, ring.points[0][1] * scale - top);
+        for (const point of ring.points) paint.lineTo(point[0] * scale + origin, point[1] * scale - top);
+        paint.fill();
+      }
+      paint.font = 'bold 12px system-ui, sans-serif';
+      paint.lineWidth = 3;
+      paint.strokeStyle = '#fffdf5';
+      for (const [label, longitude, latitude] of cities) {
+        const px = longitude * scale + origin;
+        const py = latitude * scale - top;
+        if (px < 0 || py < 0 || px > width || py > height) continue;
+        paint.fillStyle = '#4f392a';
+        paint.beginPath();
+        paint.arc(px, py, 2.5, 0, 2 * Math.PI);
+        paint.fill();
+        paint.strokeText(label, px + 5, py - 4);
+        paint.fillText(label, px + 5, py - 4);
+      }
+      paint.fillStyle = '#e4dfc9';
+    }
+  }
+
+  function reportTiles(timedOut = false) {
+    const images = [...rendered.values()];
+    const loaded = images.filter(image => image.dataset.state === 'loaded').length;
+    const loading = images.some(image => image.dataset.state === 'loading');
+    if (!loaded && (!loading || timedOut) && source === 0) {
+      switchTiles(1);
+      return;
+    }
+    const onlineCredit = source === 0 ? '© OpenStreetMap contributors' : '© OpenStreetMap contributors · HOT / OSM France';
+    if (loaded && loaded === images.length) {
+      notice.textContent = '';
+    } else if (loading && !timedOut) {
+      notice.textContent = source === 0 ? '正在加载底图…' : '正在尝试备用底图…';
+    } else {
+      notice.textContent = loaded ? '部分瓦片未加载，缺失区域显示离线概览。' : '在线底图未加载，当前显示离线概览。';
+    }
+    credit.textContent = loaded === images.length ? onlineCredit : loaded ? onlineCredit + ' · Natural Earth' : 'Natural Earth';
+    credit.href = loaded ? 'https://www.openstreetmap.org/copyright' : 'https://www.naturalearthdata.com/about/terms-of-use/';
+    notice.hidden = !notice.textContent;
+    overview.hidden = loaded > 0 || (loading && !timedOut) || zoom <= 5;
+  }
+
+  function switchTiles(index) {
+    source = index;
+    for (const image of rendered.values()) image.remove();
+    rendered.clear();
+    render();
+  }
+
+  function retryTiles() {
+    switchTiles(0);
+  }
+
+  function render() {
+    if (!original.length || !map.clientWidth || !map.clientHeight) return;
+    x = wrap(x, world());
+    y = clamp(y, 0, world());
+    const left = x - map.clientWidth / 2;
+    const top = y - map.clientHeight / 2;
+    drawOffline(left, top);
+    const tileCount = 2 ** zoom;
+    const visible = new Set();
+    for (let row = Math.max(0, Math.floor(top / tileSize));
+         row < Math.min(tileCount, Math.ceil((top + map.clientHeight) / tileSize)); row++) {
+      for (let col = Math.floor(left / tileSize);
+           col < Math.ceil((left + map.clientWidth) / tileSize); col++) {
+        const key = [zoom, col, row].join('/');
+        visible.add(key);
+        let image = rendered.get(key);
+        if (!image) {
+          image = new Image();
+          image.alt = '';
+          image.dataset.state = 'loading';
+          image.addEventListener('load', () => {
+            image.dataset.state = 'loaded';
+            image.classList.add('loaded');
+            if (image.isConnected) reportTiles();
+          });
+          image.addEventListener('error', () => {
+            image.dataset.state = 'failed';
+            if (image.isConnected) reportTiles();
+          });
+          image.src = tileSources[source] + [zoom, wrap(col, tileCount), row].join('/') + '.png';
+          rendered.set(key, image);
+          tiles.appendChild(image);
+        }
+        image.style.transform = 'translate(' + (col * tileSize - left) + 'px,' + (row * tileSize - top) + 'px)';
+      }
+    }
+    for (const [key, image] of rendered) {
+      if (visible.has(key)) continue;
+      image.remove();
+      rendered.delete(key);
+    }
+    const [latitude, longitude] = getSelection();
+    info.textContent = latitude + '，' + longitude;
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(() => reportTiles(true), 5500);
+    reportTiles();
+  }
+
+  function changeZoom(delta) {
+    const next = clamp(zoom + delta, 2, 19);
+    if (next === zoom) return;
+    const scale = 2 ** (next - zoom);
+    x *= scale;
+    y *= scale;
+    zoom = next;
+    render();
+  }
+
+  document.querySelector('#plus').onclick = () => changeZoom(1);
+  document.querySelector('#minus').onclick = () => changeZoom(-1);
+  overview.onclick = () => changeZoom(5 - zoom);
+  map.addEventListener('wheel', event => {
+    event.preventDefault();
+    changeZoom(event.deltaY < 0 ? 1 : -1);
+  }, {passive: false});
+  map.addEventListener('pointerdown', event => {
+    if (event.target.closest('button, a') || event.button !== 0) return;
+    map.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, [event.clientX, event.clientY]);
+    if (pointers.size === 1) {
+      tapId = event.pointerId;
+      tapStartX = event.clientX;
+      tapStartY = event.clientY;
+    } else {
+      tapId = -1;
+      pinchDistance = distance();
+    }
+  });
+  function distance() {
+    const [first, second] = pointers.values();
+    return Math.hypot(first[0] - second[0], first[1] - second[1]);
+  }
+  map.addEventListener('pointermove', event => {
+    const previous = pointers.get(event.pointerId);
+    if (!previous) return;
+    pointers.set(event.pointerId, [event.clientX, event.clientY]);
+    if (pointers.size >= 2) {
+      const current = distance();
+      if (pinchDistance && current > pinchDistance * 1.4) {
+        changeZoom(1);
+        pinchDistance = current;
+      } else if (pinchDistance && current < pinchDistance / 1.4) {
+        changeZoom(-1);
+        pinchDistance = current;
+      }
+    } else {
+      if (tapId === event.pointerId && Math.hypot(event.clientX - tapStartX, event.clientY - tapStartY) < 5) return;
+      x += (tapId === event.pointerId ? tapStartX : previous[0]) - event.clientX;
+      y += (tapId === event.pointerId ? tapStartY : previous[1]) - event.clientY;
+      tapId = -1;
+      moved = true;
+      render();
+    }
+  });
+  map.addEventListener('pointerup', event => {
+    pointers.delete(event.pointerId);
+    if (event.pointerId !== tapId) return;
+    tapId = -1;
+    x += event.clientX - map.clientWidth / 2;
+    y += event.clientY - map.clientHeight / 2;
+    moved = true;
+    render();
+  });
+  map.addEventListener('pointercancel', event => {
+    pointers.delete(event.pointerId);
+    tapId = -1;
+  });
+  window.addEventListener('resize', render);
+</script>
+</body>
+</html>

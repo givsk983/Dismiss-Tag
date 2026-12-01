@@ -42,8 +42,11 @@ public final class SimProfileChecks {
                 });
         SharedPreferences prefs = (SharedPreferences) Proxy.newProxyInstance(
                 SimProfileChecks.class.getClassLoader(), new Class<?>[]{SharedPreferences.class},
-                (proxy, method, arguments) -> method.getName().equals("edit") ? editor
-                        : storage.getOrDefault((String) arguments[0], arguments[1]));
+                (proxy, method, arguments) -> switch (method.getName()) {
+                    case "edit" -> editor;
+                    case "getAll" -> new HashMap<>(storage);
+                    default -> storage.getOrDefault((String) arguments[0], arguments[1]);
+                });
         Profile profile = new Profile(true, true, "us", "", "", false, false, "");
         profile.sim = custom;
         check(profile.save(prefs));
@@ -52,6 +55,21 @@ public final class SimProfileChecks {
         check(restored.enabled && restored.maskSim);
         storage.clear();
         check(Profile.read(prefs).sim.get("iccid").isEmpty());
-        System.out.println("PASS: defaults, validation, leading zeros, profile persistence, legacy migration");
+        storage.put("enabled", true);
+        storage.put("mask_location", true);
+        storage.put("latitude", "invalid old latitude");
+        storage.put("longitude", "999");
+        check(!Profile.read(prefs).applies());
+        check(!Profile.read(prefs).protectLocation);
+        Profile locationPrivacy = new Profile(true, false, "", "", "", false, false, true, "");
+        check(locationPrivacy.save(prefs));
+        check(Profile.read(prefs).protectLocation && Profile.read(prefs).applies());
+        storage.put("enabled", false);
+        check(!Profile.read(prefs).applies());
+        storage.put("enabled", true);
+        storage.remove("protect_location");
+        storage.put("language", "en-US");
+        check(Profile.read(prefs).applies());
+        System.out.println("PASS: SIM validation and persistence, legacy location ignored");
     }
 }

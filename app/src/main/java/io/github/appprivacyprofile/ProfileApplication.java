@@ -23,7 +23,8 @@ import io.github.libxposed.service.XposedServiceHelper;
 public final class ProfileApplication extends Application {
     private final ExecutorService catalogWorker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private XposedService service;
+    private volatile XposedService service;
+    private ProfileTemplates.Store templates;
     private Runnable observer;
     private String connection = "等待 Modern LSPosed 连接（API 101+）";
 
@@ -41,6 +42,7 @@ public final class ProfileApplication extends Application {
                 main.post(() -> {
                     if (service == dead) {
                         service = null;
+                        templates = null;
                         connection = "LSPosed 已断开，等待重新连接";
                         notifyObserver();
                     }
@@ -53,6 +55,9 @@ public final class ProfileApplication extends Application {
         try {
             int api = bound.getApiVersion();
             if (api >= 101 && (bound.getFrameworkProperties() & XposedService.PROP_CAP_REMOTE) != 0) {
+                if (service != bound) {
+                    templates = new ProfileTemplates.Store(() -> bound.getRemotePreferences(ProfileTemplates.PREFERENCES));
+                }
                 service = bound;
                 connection = "已连接 " + bound.getFrameworkName() + " · API " + api;
                 importLegacyBackup();
@@ -62,6 +67,7 @@ public final class ProfileApplication extends Application {
         } catch (RuntimeException e) {
             if (service == bound || service == null) {
                 service = null;
+                templates = null;
                 connection = "LSPosed 连接失败，请重新打开配置页";
             }
         }
@@ -122,11 +128,17 @@ public final class ProfileApplication extends Application {
 
     void loadAppCatalog(Consumer<AppCatalog> callback) {
         XposedService currentService = service;
+        ProfileTemplates.Store currentTemplates = templates;
         catalogWorker.execute(() -> {
             AppCatalog catalog = AppCatalog.load(getPackageManager(), getSystemService(LauncherApps.class),
-                    currentService, savedApps());
+                    currentService, savedApps(), currentTemplates);
             main.post(() -> callback.accept(catalog));
         });
+    }
+
+    ProfileTemplates.Store templates() {
+        if (templates == null) throw new IllegalStateException(connection);
+        return templates;
     }
 
     void rememberConfiguredApp(String packageName) {
@@ -142,5 +154,11 @@ public final class ProfileApplication extends Application {
             throw new IllegalStateException(connection);
         }
         return service.getRemotePreferences(Profile.preferencesName(packageName));
+    }
+
+    SharedPreferences systemCellPreferences() {
+        XposedService current = service;
+        if (current == null) throw new IllegalStateException("请先连接 LSPosed。");
+        return current.getRemotePreferences(SystemCellProfile.PREFERENCES);
     }
 }

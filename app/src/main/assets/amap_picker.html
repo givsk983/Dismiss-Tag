@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://m.amap.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+  body { height: 100vh; margin: 0; display: flex; flex-direction: column; background: #ece8dc;
+         color: #292520; font: 14px system-ui, sans-serif; }
+  iframe { flex: 1; display: block; width: 100%; border: 0; }
+  #status { padding: 7px 10px; background: #fffdf5; }
+</style>
+</head>
+<body>
+  <iframe id="picker" title="高德地图选址" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
+  <div id="status" role="status">正在打开高德选址…</div>
+  <script>
+    const origin = 'https://m.amap.com';
+    const picker = document.querySelector('#picker');
+    const statusLine = document.querySelector('#status');
+    let selection = null;
+
+    function startPicker(url) {
+      picker.addEventListener('load', () => {
+        picker.contentWindow.postMessage('hello', origin);
+        if (!selection) statusLine.textContent = '选择地点后点「使用此坐标」。白屏时可检查 Key 设置或重试。';
+      });
+      picker.src = url;
+      return true;
+    }
+
+    window.addEventListener('message', event => {
+      if (event.origin !== origin || event.source !== picker.contentWindow) return;
+      const place = event.data;
+      if (!place || typeof place.location !== 'string') return;
+      const parts = place.location.split(',');
+      if (parts.length !== 2 || !parts.every(value => /^[+-]?\d+(?:\.\d+)?$/.test(value.trim()))
+          || Math.abs(Number(parts[0])) > 180 || Math.abs(Number(parts[1])) > 90) return;
+      selection = place.location;
+      const name = typeof place.name === 'string' ? place.name : '';
+      const address = typeof place.address === 'string' ? place.address : '';
+      statusLine.textContent = [name, address].filter(Boolean).join(' · ') || selection;
+    });
+
+    function getSelection() {
+      return selection ? [selection] : [];
+    }
+  </script>
+</body>
+</html>

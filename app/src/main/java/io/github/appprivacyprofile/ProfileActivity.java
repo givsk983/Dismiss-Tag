@@ -18,13 +18,13 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.text.method.DigitsKeyListener;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -34,6 +34,7 @@ import android.widget.ScrollView;
 import android.widget.SearchView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
@@ -49,9 +50,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -73,9 +76,10 @@ public final class ProfileActivity extends Activity {
     private LinearLayout editor;
     private LinearLayout footer;
     private LinearLayout carrierGroup;
-    private LinearLayout locationFields;
     private Button chooseApp;
     private LinearLayout configuredApps;
+    private LinearLayout templateList;
+    private Button createTemplate;
     private Button backToApps;
     private Button regionPicker;
     private OnBackInvokedCallback editorBack;
@@ -85,6 +89,12 @@ public final class ProfileActivity extends Activity {
     private TextView targetName;
     private TextView targetPackage;
     private TextView targetScope;
+    private LinearLayout templateNameField;
+    private EditText templateName;
+    private Button templateApps;
+    private Button deleteTemplate;
+    private Button linkedTemplate;
+    private TextView regionHelp;
     private TextView status;
     private TextView frameworkStatus;
     private TextView appListStatus;
@@ -92,15 +102,16 @@ public final class ProfileActivity extends Activity {
     private Switch maskSim;
     private Switch maskFingerprint;
     private Switch maskUsage;
-    private Switch maskLocation;
-    private Button cityPicker;
-    private EditText latitude;
-    private EditText longitude;
+    private Switch protectLocation;
     private final Map<String, EditText> simFields = new java.util.LinkedHashMap<>();
     private ChoiceField carrier;
     private ChoiceField language;
     private ChoiceField timeZone;
     private String loadedPackage;
+    private String templateId;
+    private boolean templatePersisted;
+    private String linkedTemplateId = "";
+    private String linkedTemplateName = "";
     private String deviceId = "";
     private boolean available;
     private boolean dirty;
@@ -110,8 +121,12 @@ public final class ProfileActivity extends Activity {
     private boolean editing;
     private boolean resumed;
     private AppCatalog catalog;
+    private ProfileTemplates templates;
     private int catalogRequest;
     private Runnable refreshOpenPicker;
+    private String batchTemplateId;
+    private Set<String> batchSelection;
+    private String batchQuery = "";
 
     @Override
     protected void onCreate(Bundle state) {
@@ -119,8 +134,8 @@ public final class ProfileActivity extends Activity {
 
         LinearLayout page = column();
         page.setBackgroundColor(getColor(R.color.page));
-        backToApps = button("‹  返回应用列表", this::returnToPicker);
-        backToApps.setContentDescription("返回应用列表");
+        backToApps = button("‹  返回首页", this::returnToPicker);
+        backToApps.setContentDescription("返回首页");
         styleButton(backToApps, R.color.field, R.color.accent, R.color.outline, 12);
         backToApps.setVisibility(View.GONE);
         LinearLayout.LayoutParams backLayout = new LinearLayout.LayoutParams(WRAP, WRAP);
@@ -148,15 +163,19 @@ public final class ProfileActivity extends Activity {
         buildEditor(content);
         buildFooter(page);
 
-        if (state != null && state.getString("target") != null) {
+        if (state != null && (state.getString("target") != null || state.getString("template") != null)) {
             loadedPackage = state.getString("target");
+            templateId = state.getString("template");
+            templatePersisted = state.getBoolean("template_persisted");
+            linkedTemplateId = state.getString("linked_template", "");
+            linkedTemplateName = state.getString("linked_template_name", "");
+            templateName.setText(state.getString("template_name", ""));
             available = state.getBoolean("available");
             deviceId = state.getString("device_id", "");
             populate(state.getBoolean("enabled"), state.getBoolean("sim"),
                     state.getString("country", ""), state.getString("language", ""),
                     state.getString("zone", ""), state.getBoolean("fingerprint"), state.getBoolean("usage"),
-                    state.getBoolean("mask_location"), state.getString("latitude", ""),
-                    state.getString("longitude", ""));
+                    state.getBoolean("protect_location"));
             for (String key : SimProfile.KEYS) simFields.get(key).setText(state.getString("sim_" + key, ""));
             dirty = state.getBoolean("dirty");
             saved = state.getBoolean("saved");
@@ -164,6 +183,10 @@ public final class ProfileActivity extends Activity {
             setEditing(state.getBoolean("editing", true));
             showStatus(state.getString("status", ""), state.getBoolean("warning"));
             scroll.post(() -> scroll.scrollTo(0, state.getInt("scroll")));
+            batchTemplateId = state.getString("batch_template");
+            ArrayList<String> selection = state.getStringArrayList("batch_selection");
+            if (selection != null) batchSelection = new HashSet<>(selection);
+            batchQuery = state.getString("batch_query", "");
         }
     }
 
@@ -247,6 +270,13 @@ public final class ProfileActivity extends Activity {
     }
 
     private void buildSelector(LinearLayout content) {
+        LinearLayout systemLocation = card(content, 14);
+        add(systemLocation, heading("系统虚拟定位", 18, R.color.text_main), 0);
+        Button openSystemLocation = button("系统定位与基站 · Root",
+                () -> startActivity(new Intent(this, SystemLocationActivity.class)));
+        styleButton(openSystemLocation, R.color.field, R.color.accent, R.color.outline, 12);
+        add(systemLocation, openSystemLocation, 8);
+
         LinearLayout selector = card(content, 14);
         add(selector, heading("入局 · 选择应用", 18, R.color.text_main), 0);
         frameworkStatus = text("", 13, R.color.text_muted, false);
@@ -259,6 +289,16 @@ public final class ProfileActivity extends Activity {
         appListStatus = text("", 13, R.color.text_muted, false);
         appListStatus.setVisibility(View.GONE);
         add(selector, appListStatus, 6);
+
+        LinearLayout shared = card(content, 10);
+        add(shared, heading("配置模板", 18, R.color.text_main), 0);
+        createTemplate = button("新建模板", () -> openTemplate(ProfileTemplates.newId(), false));
+        createTemplate.setEnabled(false);
+        styleButton(createTemplate, R.color.field, R.color.accent, R.color.outline, 12);
+        add(shared, createTemplate, 8);
+        templateList = column();
+        add(shared, templateList, 4);
+        renderTemplates();
 
         LinearLayout configured = card(content, 10);
         add(configured, heading("已配置", 18, R.color.text_main), 0);
@@ -382,13 +422,30 @@ public final class ProfileActivity extends Activity {
         add(profile, targetPackage, 3);
         targetScope = text("", 13, R.color.text_muted, true);
         add(profile, targetScope, 4);
-        enabled = toggle(profile, "启用此应用的配置", 10);
+        templateNameField = column();
+        add(profile, templateNameField, 0);
+        templateName = field(templateNameField, "模板名称", "例如 日本地区", 6);
+        templateName.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence t, int start, int count, int after) {}
+            public void onTextChanged(CharSequence t, int start, int before, int count) { markEdited(); }
+            public void afterTextChanged(Editable t) {}
+        });
+        templateApps = button("选择应用", this::chooseTemplateApps);
+        styleButton(templateApps, R.color.field, R.color.accent, R.color.outline, 12);
+        add(profile, templateApps, 8);
+        deleteTemplate = button("删除模板", this::confirmDeleteTemplate);
+        styleButton(deleteTemplate, R.color.field, R.color.warning_text, R.color.outline, 12);
+        add(profile, deleteTemplate, 6);
+        linkedTemplate = button("编辑关联模板", () -> openTemplate(linkedTemplateId, true));
+        styleButton(linkedTemplate, R.color.field, R.color.accent, R.color.outline, 12);
+        add(profile, linkedTemplate, 8);
+        enabled = toggle(profile, "启用配置", 10);
         enabled.setOnCheckedChangeListener((view, checked) -> markEdited());
         regionPicker = button("一键应用地区预设", this::chooseRegion);
         styleButton(regionPicker, R.color.field, R.color.accent, R.color.outline, 12);
         add(profile, regionPicker, 8);
-        add(profile, text("同时设置运营商、语言、时区和位置，选中后保存当前配置。",
-                13, R.color.text_muted, false), 4);
+        regionHelp = text("", 13, R.color.text_muted, false);
+        add(profile, regionHelp, 4);
 
         LinearLayout sim = card(editor, 10);
         add(sim, heading("壹 · 易名换姓", 17, R.color.text_main), 0);
@@ -402,7 +459,7 @@ public final class ProfileActivity extends Activity {
                     return option.region + " · " + option.name + "（" + option.operator + "）";
                 });
         carrier.setValue(CarrierProfile.US.country);
-        add(carrierGroup, text("运营商字段留空时使用上方预设；身份字段留空时隐藏。配置按应用保存，不改变实体 SIM。",
+        add(carrierGroup, text("运营商字段留空时使用上方预设，身份字段留空时隐藏。",
                 13, R.color.text_muted, false), 8);
         Button details = button("展开 / 收起 SIM 详细身份", () -> {});
         LinearLayout advanced = column();
@@ -440,33 +497,20 @@ public final class ProfileActivity extends Activity {
         timeZone = choice(region, "时区", 12, "跟随系统", ZoneId::getAvailableZoneIds,
                 id -> choiceLabel(zoneNames.getExemplarLocationName(id), id));
 
-        LinearLayout location = card(editor, 10);
-        add(location, heading("叁 · 移形换位 · 定位", 17, R.color.text_main), 0);
-        maskLocation = toggle(location, "启用虚拟定位", 4);
-        locationFields = column();
-        locationFields.setVisibility(View.GONE);
-        add(location, locationFields, 8);
-        cityPicker = button("选择热门城市", this::chooseCity);
-        styleButton(cityPicker, R.color.field, R.color.accent, R.color.outline, 12);
-        add(locationFields, cityPicker, 0);
-        latitude = coordinateField(locationFields, "纬度（−90 到 90）", "例如 37.7749", 10);
-        longitude = coordinateField(locationFields, "经度（−180 到 180）", "例如 -122.4194", 10);
-        add(locationFields, text("替换此应用收到的系统定位和受支持的融合定位，屏蔽原始卫星定位数据。",
-                13, R.color.text_muted, false), 8);
-        maskLocation.setOnCheckedChangeListener((view, checked) -> {
-            locationFields.setVisibility(checked ? View.VISIBLE : View.GONE);
-            markEdited();
-        });
-
         LinearLayout fingerprint = card(editor, 10);
-        add(fingerprint, heading("肆 · 隐去来处 · 设备隐私", 17, R.color.text_main), 0);
+        add(fingerprint, heading("叁 · 隐去来处 · 设备隐私", 17, R.color.text_main), 0);
         maskFingerprint = toggle(fingerprint, "隔离设备标识", 6);
         add(fingerprint, text("为此应用分配独立的 Android ID，隐藏部分广告和无线网络标识。",
                 13, R.color.text_muted, false), 0);
         maskUsage = toggle(fingerprint, "隐藏系统使用记录", 8);
         add(fingerprint, text("屏蔽 Android 使用统计和事件读取。", 13, R.color.text_muted, false), 0);
+        protectLocation = toggle(fingerprint, "保护真实位置", 8);
+        add(fingerprint, text("过滤受支持的系统定位结果，只接收带模拟标记的位置。"
+                + "隐藏 Wi-Fi、基站和蓝牙扫描线索。应用仍可能使用 IP 地址或已有定位记录。",
+                13, R.color.text_muted, false), 0);
         maskFingerprint.setOnCheckedChangeListener((view, checked) -> markEdited());
         maskUsage.setOnCheckedChangeListener((view, checked) -> markEdited());
+        protectLocation.setOnCheckedChangeListener((view, checked) -> markEdited());
     }
 
     private void buildFooter(LinearLayout page) {
@@ -496,6 +540,14 @@ public final class ProfileActivity extends Activity {
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("target", loadedPackage);
+        state.putString("template", templateId);
+        state.putBoolean("template_persisted", templatePersisted);
+        state.putString("template_name", templateName.getText().toString());
+        state.putString("linked_template", linkedTemplateId);
+        state.putString("linked_template_name", linkedTemplateName);
+        state.putString("batch_template", batchTemplateId);
+        state.putString("batch_query", batchQuery);
+        if (batchSelection != null) state.putStringArrayList("batch_selection", new ArrayList<>(batchSelection));
         state.putBoolean("available", available);
         state.putBoolean("enabled", enabled.isChecked());
         state.putBoolean("sim", maskSim.isChecked());
@@ -505,9 +557,7 @@ public final class ProfileActivity extends Activity {
         state.putString("zone", timeZone.value);
         state.putBoolean("fingerprint", maskFingerprint.isChecked());
         state.putBoolean("usage", maskUsage.isChecked());
-        state.putBoolean("mask_location", maskLocation.isChecked());
-        state.putString("latitude", latitude.getText().toString());
-        state.putString("longitude", longitude.getText().toString());
+        state.putBoolean("protect_location", protectLocation.isChecked());
         state.putString("device_id", deviceId);
         state.putBoolean("dirty", dirty);
         state.putBoolean("saved", saved);
@@ -518,11 +568,39 @@ public final class ProfileActivity extends Activity {
     }
 
     private void chooseInstalledApp() {
+        showAppPicker(null);
+    }
+
+    private void chooseTemplateApps() {
+        try {
+            ProfileTemplates current = profileApplication().templates().snapshot();
+            if (current.name(templateId).isEmpty()) {
+                showStatus("此模板已不存在。", true);
+                return;
+            }
+            batchTemplateId = templateId;
+            batchSelection = current.members(templateId);
+            batchQuery = "";
+            if (catalog != null) showAppPicker(templateId);
+        } catch (RuntimeException e) {
+            showStatus("暂时无法读取模板关联，请重试。", true);
+        }
+    }
+
+    private void showAppPicker(String batchId) {
+        boolean selectingApps = batchId != null;
         LinearLayout content = column();
         SearchView search = new SearchView(this);
         search.setIconifiedByDefault(false);
-        search.setQueryHint("搜索应用名称");
+        search.setQueryHint("搜索应用名称或包名");
         add(content, search, 0);
+        TextView selectionSummary = text("", 13, R.color.text_muted, false);
+        if (selectingApps) {
+            selectionSummary.setPadding(dp(16), 0, dp(16), dp(8));
+            selectionSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            add(content, selectionSummary, 0);
+            search.setQuery(batchQuery, false);
+        }
 
         FrameLayout results = new FrameLayout(this);
         int height = Math.min(dp(420), getResources().getDisplayMetrics().heightPixels / 2);
@@ -537,27 +615,44 @@ public final class ProfileActivity extends Activity {
         ArrayAdapter<AppCatalog.Entry> adapter = new ArrayAdapter<AppCatalog.Entry>(this, 0) {
             @Override
             public View getView(int position, View recycled, ViewGroup parent) {
-                AppRow row = recycled instanceof AppRow ? (AppRow) recycled : new AppRow();
+                AppRow row = recycled instanceof AppRow ? (AppRow) recycled : new AppRow(selectingApps);
                 row.bind(getItem(position));
                 return row;
             }
         };
         list.setAdapter(adapter);
+        Runnable updateSummary = () -> {
+            if (!selectingApps) return;
+            long unscoped = batchSelection.stream().filter(name -> Boolean.FALSE.equals(catalog.inScope(name))).count();
+            boolean scopeUnknown = batchSelection.stream().anyMatch(name -> catalog.inScope(name) == null);
+            selectionSummary.setText("已选 " + batchSelection.size() + " 个应用"
+                    + (unscoped > 0 ? " · " + unscoped + " 个未在 LSPosed 勾选" : "")
+                    + (scopeUnknown ? " · LSPosed 勾选状态未知" : ""));
+        };
         Runnable updateResults = () -> {
             String query = search.getQuery().toString().trim().toLowerCase(Locale.ROOT);
             adapter.setNotifyOnChange(false);
             adapter.clear();
-            for (AppCatalog.Entry app : catalog.installed) {
+            List<AppCatalog.Entry> candidates = new ArrayList<>(catalog.installed);
+            if (selectingApps) {
+                Set<String> assigned = templates == null ? batchSelection : templates.members(batchId);
+                for (AppCatalog.Entry app : catalog.configured) {
+                    if (assigned.contains(app.packageName) && !candidates.contains(app)) candidates.add(app);
+                }
+            }
+            for (AppCatalog.Entry app : candidates) {
                 if (app.label.toLowerCase(Locale.ROOT).contains(query)
                         || app.packageName.toLowerCase(Locale.ROOT).contains(query)) {
                     adapter.add(app);
                 }
             }
             adapter.notifyDataSetChanged();
+            updateSummary.run();
         };
         search.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
             @Override
             public boolean onQueryTextChange(String query) {
+                if (selectingApps) batchQuery = query;
                 updateResults.run();
                 list.setSelection(0);
                 return true;
@@ -569,22 +664,84 @@ public final class ProfileActivity extends Activity {
                 return true;
             }
         });
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("选择应用")
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(selectingApps ? "批量选择应用" : "选择应用")
                 .setView(content)
-                .setNegativeButton("取消", null)
-                .create();
+                .setNegativeButton("取消", null);
+        if (selectingApps) builder.setPositiveButton("保存关联", null);
+        AlertDialog dialog = builder.create();
         list.setOnItemClickListener((parent, view, position, id) -> {
             AppCatalog.Entry app = adapter.getItem(position);
-            dialog.dismiss();
-            select(app.packageName);
+            if (selectingApps) {
+                if (!batchSelection.remove(app.packageName)) batchSelection.add(app.packageName);
+                ((AppRow) view).bind(app);
+                updateSummary.run();
+            } else {
+                dialog.dismiss();
+                select(app.packageName);
+            }
         });
-        dialog.setOnDismissListener(ignored -> refreshOpenPicker = null);
+        dialog.setOnDismissListener(ignored -> {
+            refreshOpenPicker = null;
+            if (selectingApps) clearBatchPicker();
+        });
         refreshOpenPicker = updateResults;
         updateResults.run();
         content.setFocusableInTouchMode(true);
         content.requestFocus();
         dialog.show();
+        if (selectingApps) {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> saveTemplateApps(batchId, dialog));
+        }
+    }
+
+    private void clearBatchPicker() {
+        batchTemplateId = null;
+        batchSelection = null;
+        batchQuery = "";
+    }
+
+    private void saveTemplateApps(String id, AlertDialog dialog) {
+        Set<String> selected = new HashSet<>(batchSelection);
+        try {
+            ProfileTemplates current = profileApplication().templates().snapshot();
+            long reassigned = selected.stream().map(current::assignedTo)
+                    .filter(other -> !other.isEmpty() && !other.equals(id)).count();
+            if (reassigned > 0) {
+                new AlertDialog.Builder(this)
+                        .setTitle("切换关联的模板？")
+                        .setMessage("其中 " + reassigned + " 个应用正在使用其他模板。保存后，它们会改用当前模板。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("切换并保存", (confirmation, which) -> applyTemplateApps(id, selected, dialog))
+                        .show();
+            } else {
+                applyTemplateApps(id, selected, dialog);
+            }
+        } catch (RuntimeException e) {
+            toast("暂时无法读取模板关联，请重试。");
+        }
+    }
+
+    private void applyTemplateApps(String id, Set<String> selected, AlertDialog dialog) {
+        try {
+            ProfileTemplates.Store store = profileApplication().templates();
+            if (!store.assign(id, selected)) {
+                toast("关联写入失败，请重试。");
+                return;
+            }
+            templates = store.snapshot();
+            dialog.dismiss();
+            renderTemplates();
+            showTarget();
+            refreshCatalog();
+            showStatus("已保存关联。请强行停止受影响的应用，再重新打开。", false);
+        } catch (RuntimeException e) {
+            toast("无法保存关联，请确认 LSPosed 已连接后重试。");
+        }
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
     private void refreshCatalog() {
@@ -592,10 +749,40 @@ public final class ProfileActivity extends Activity {
         profileApplication().loadAppCatalog(result -> {
             if (request != catalogRequest || isFinishing() || isDestroyed()) return;
             catalog = result;
+            templates = result.templates;
             renderAppCatalog();
-            if (loadedPackage != null) showTarget();
-            if (refreshOpenPicker != null) refreshOpenPicker.run();
+            renderTemplates();
+            if (editing) showTarget();
+            if (refreshOpenPicker != null) {
+                refreshOpenPicker.run();
+            } else if (resumed && batchTemplateId != null && templates != null) {
+                if (templates.name(batchTemplateId).isEmpty()) clearBatchPicker();
+                else showAppPicker(batchTemplateId);
+            }
         });
+    }
+
+    private void renderTemplates() {
+        templateList.removeAllViews();
+        createTemplate.setEnabled(templates != null && profileApplication().isConnected());
+        if (templates == null) {
+            String message = "连接 LSPosed 后可管理配置模板。";
+            if (profileApplication().isConnected()) {
+                message = catalog == null ? "正在读取模板…" : "暂时无法读取模板，请重新打开应用。";
+            }
+            add(templateList, text(message, 13, R.color.text_muted, false), 4);
+            return;
+        }
+        Map<String, String> names = templates.names();
+        List<String> ids = new ArrayList<>(names.keySet());
+        Collator collator = Collator.getInstance();
+        ids.sort((first, second) -> collator.compare(names.get(first), names.get(second)));
+        for (String id : ids) {
+            Button item = button(names.get(id) + " · " + templates.members(id).size() + " 个应用"
+                    + (templates.enabled(id) ? "" : " · 已关闭"), () -> openTemplate(id, true));
+            styleButton(item, R.color.field, R.color.accent, R.color.outline, 12);
+            add(templateList, item, 6);
+        }
     }
 
     private void renderAppCatalog() {
@@ -638,8 +825,13 @@ public final class ProfileActivity extends Activity {
         private final TextView name;
         private final TextView packageName;
         private final TextView details;
+        private final CheckBox checkBox;
 
         AppRow() {
+            this(false);
+        }
+
+        AppRow(boolean selectingApps) {
             super(ProfileActivity.this);
             setGravity(Gravity.CENTER_VERTICAL);
             setPadding(dp(12), dp(9), dp(12), dp(9));
@@ -658,6 +850,13 @@ public final class ProfileActivity extends Activity {
             add(labels, name, 0);
             add(labels, packageName, 2);
             add(labels, details, 3);
+            checkBox = selectingApps ? new CheckBox(ProfileActivity.this) : null;
+            if (checkBox != null) {
+                checkBox.setClickable(false);
+                checkBox.setFocusable(false);
+                checkBox.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                addView(checkBox, new LinearLayout.LayoutParams(WRAP, WRAP));
+            }
         }
 
         void bind(AppCatalog.Entry app) {
@@ -667,11 +866,17 @@ public final class ProfileActivity extends Activity {
             packageName.setText(app.packageName);
             packageName.setVisibility(app.label.equals(app.packageName) ? View.GONE : View.VISIBLE);
             Boolean scoped = catalog.inScope(app.packageName);
-            String configuration = app.configured ? (Boolean.FALSE.equals(app.enabled)
-                    ? " · 配置已关闭" : " · 已配置") : "";
+            String configuration = app.templateName.isEmpty()
+                    ? (app.configured ? " · 独立配置" : "") : " · 模板「" + app.templateName + "」";
+            if (Boolean.FALSE.equals(app.enabled)) configuration += " · 已关闭";
             String installation = app.application == null ? " · 安装状态未确认" : "";
             details.setText(scopeLabel(scoped) + configuration + installation);
             details.setTextColor(getColor(Boolean.TRUE.equals(scoped) ? R.color.accent : R.color.text_muted));
+            if (checkBox != null) {
+                boolean selected = batchSelection.contains(app.packageName);
+                checkBox.setChecked(selected);
+                setContentDescription(app.label + "，" + (selected ? "已选" : "未选") + "，" + details.getText());
+            }
         }
     }
 
@@ -679,7 +884,7 @@ public final class ProfileActivity extends Activity {
         RegionPreset[] regions = RegionPreset.values();
         CharSequence[] labels = Arrays.stream(regions).map(RegionPreset::label).toArray(CharSequence[]::new);
         new AlertDialog.Builder(this)
-                .setTitle("选择地区并保存")
+                .setTitle(templateId == null ? "选择地区并保存" : "选择模板地区")
                 .setItems(labels, (dialog, position) -> {
                     if (!available) {
                         showStatus(profileApplication().connection(), true);
@@ -687,87 +892,101 @@ public final class ProfileActivity extends Activity {
                     }
                     RegionPreset region = regions[position];
                     populate(true, true, region.carrier.country, region.language, region.timeZone,
-                            maskFingerprint.isChecked(), maskUsage.isChecked(), true,
-                            region.city.latitude, region.city.longitude);
+                            maskFingerprint.isChecked(), maskUsage.isChecked(), protectLocation.isChecked());
                     markEdited();
-                    save();
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void chooseCity() {
-        CityPreset[] cities = CityPreset.values();
-        CharSequence[] names = new CharSequence[cities.length];
-        for (int i = 0; i < cities.length; i++) {
-            names[i] = cities[i].label;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("选择热门城市")
-                .setItems(names, (dialog, position) -> {
-                    CityPreset city = cities[position];
-                    latitude.setText(city.latitude);
-                    longitude.setText(city.longitude);
+                    if (templateId == null) save();
                 })
                 .setNegativeButton("取消", null)
                 .show();
     }
 
     private void select(String name) {
-        if (name.equals(loadedPackage) && available) {
-            setEditing(true);
-            return;
-        }
-        if (dirty) {
-            new AlertDialog.Builder(this)
-                    .setTitle("放弃未保存的修改？")
-                    .setMessage("当前应用的修改尚未保存。")
-                    .setNegativeButton("继续编辑", null)
-                    .setPositiveButton("放弃修改", (dialog, which) -> load(name))
-                    .show();
-        } else {
-            load(name);
-        }
-    }
-
-    private void load(String name) {
         loadedPackage = name;
+        templateId = null;
         available = profileApplication().isConnected();
         dirty = false;
         saved = false;
         deviceId = "";
-        showTarget();
-        readProfile();
+        readTarget();
         setEditing(true);
     }
 
-    private void readProfile() {
+    private void openTemplate(String id, boolean persisted) {
+        loadedPackage = null;
+        templateId = id;
+        templatePersisted = persisted;
+        available = profileApplication().isConnected();
+        dirty = false;
+        saved = false;
+        deviceId = "";
+        readTarget();
+        setEditing(true);
+    }
+
+    private void readTarget() {
+        linkedTemplateId = "";
+        linkedTemplateName = "";
+        String message;
+        boolean warn = false;
         try {
-            SharedPreferences preferences = profileApplication().preferences(loadedPackage);
-            Profile profile = Profile.read(preferences);
-            deviceId = profile.deviceId;
-            populate(profile.enabled, profile.maskSim, profile.carrier.country,
-                    profile.language, profile.timeZone, profile.maskFingerprint, profile.maskUsage,
-                    profile.maskLocation, profile.latitude, profile.longitude);
-            populateSim(profile.sim);
-            String message = preferences.contains(Profile.KEY_ENABLED)
-                    ? (profile.enabled ? "此应用的配置已启用" : "此应用的配置已关闭")
-                    : "此应用尚未保存配置";
-            showStatus(message, false);
+            if (templateId != null) {
+                ProfileTemplates current = profileApplication().templates().snapshot();
+                String name = current.name(templateId);
+                if (templatePersisted && name.isEmpty()) {
+                    available = false;
+                    message = "此模板已不存在。";
+                    warn = true;
+                } else {
+                    populating = true;
+                    templateName.setText(name);
+                    populating = false;
+                    if (templatePersisted) {
+                        populate(current.read(templateId));
+                        message = "保存修改后，关联应用会在下次启动时使用新配置。";
+                    } else {
+                        populate(true, false, "", "", "", false, false, false);
+                        message = "设置模板并保存后，即可批量勾选应用。";
+                    }
+                }
+            } else {
+                SharedPreferences individual = profileApplication().preferences(loadedPackage);
+                ProfileTemplates current = profileApplication().templates().snapshot();
+                linkedTemplateId = current.assignedTo(loadedPackage);
+                linkedTemplateName = current.name(linkedTemplateId);
+                Profile profile = current.effectiveProfile(loadedPackage, individual);
+                deviceId = profile.deviceId;
+                populate(profile);
+                if (!linkedTemplateId.isEmpty()) {
+                    message = "此应用正在使用模板「" + linkedTemplateName + "」。";
+                } else {
+                    message = individual.contains(Profile.KEY_ENABLED)
+                            ? (profile.enabled ? "此应用的配置已启用" : "此应用的配置已关闭")
+                            : "此应用尚未保存配置";
+                }
+            }
         } catch (IllegalArgumentException | ClassCastException e) {
-            populate(false, false, "", "", "", false, false, false, "", "");
-            showStatus("此应用的配置无法读取。请重新选择并保存。", true);
+            populate(false, false, "", "", "", false, false, false);
+            message = "配置无法读取，可以重新填写并保存。";
+            warn = true;
         } catch (RuntimeException e) {
             available = false;
-            populate(false, false, "", "", "", false, false, false, "", "");
-            showStatus(profileApplication().isConnected() ? "远程配置暂时无法读取，请重新选择应用。"
-                    : profileApplication().connection(), true);
+            populate(false, false, "", "", "", false, false, false);
+            message = profileApplication().isConnected() ? "远程配置暂时无法读取，请返回首页后重试。"
+                    : profileApplication().connection();
+            warn = true;
         }
+        showTarget();
+        showStatus(message, warn);
+    }
+
+    private void populate(Profile profile) {
+        populate(profile.enabled, profile.maskSim, profile.carrier.country,
+                profile.language, profile.timeZone, profile.maskFingerprint, profile.maskUsage, profile.protectLocation);
+        populateSim(profile.sim);
     }
 
     private void populate(boolean isEnabled, boolean hideSim, String iso, String locale,
-                          String zone, boolean hideFingerprint, boolean hideUsage,
-                          boolean useLocation, String latitudeText, String longitudeText) {
+                          String zone, boolean hideFingerprint, boolean hideUsage, boolean shieldLocation) {
         populating = true;
         for (EditText field : simFields.values()) field.setText("");
         enabled.setChecked(isEnabled);
@@ -778,10 +997,7 @@ public final class ProfileActivity extends Activity {
         timeZone.setValue(zone);
         maskFingerprint.setChecked(hideFingerprint);
         maskUsage.setChecked(hideUsage);
-        maskLocation.setChecked(useLocation);
-        locationFields.setVisibility(useLocation ? View.VISIBLE : View.GONE);
-        latitude.setText(latitudeText);
-        longitude.setText(longitudeText);
+        protectLocation.setChecked(shieldLocation);
         populating = false;
     }
 
@@ -792,6 +1008,21 @@ public final class ProfileActivity extends Activity {
     }
 
     private void showTarget() {
+        boolean editingTemplate = templateId != null;
+        templateNameField.setVisibility(editingTemplate ? View.VISIBLE : View.GONE);
+        templateApps.setVisibility(editingTemplate && templatePersisted ? View.VISIBLE : View.GONE);
+        deleteTemplate.setVisibility(templateApps.getVisibility());
+        linkedTemplate.setVisibility(linkedTemplateId.isEmpty() ? View.GONE : View.VISIBLE);
+        targetScope.setVisibility(editingTemplate ? View.GONE : View.VISIBLE);
+        regionHelp.setText(editingTemplate ? "同时填入运营商、语言、时区和位置。"
+                : "同时设置运营商、语言、时区和位置，选中后保存当前配置。");
+        if (editingTemplate) {
+            targetName.setText(templatePersisted ? "编辑模板" : "新建模板");
+            targetPackage.setVisibility(View.GONE);
+            int count = templates == null ? 0 : templates.members(templateId).size();
+            templateApps.setText("选择应用 · 已关联 " + count + " 个");
+            return;
+        }
         AppCatalog.Entry app = catalog == null ? null : catalog.byPackage.get(loadedPackage);
         targetName.setText(app == null ? loadedPackage : app.label);
         targetPackage.setText(loadedPackage);
@@ -820,13 +1051,31 @@ public final class ProfileActivity extends Activity {
     }
 
     private void returnToPicker() {
+        if (dirty) {
+            new AlertDialog.Builder(this)
+                    .setTitle("放弃未保存的修改？")
+                    .setNegativeButton("继续编辑", null)
+                    .setPositiveButton("放弃修改", (dialog, which) -> closeEditor())
+                    .show();
+        } else {
+            closeEditor();
+        }
+    }
+
+    private void closeEditor() {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(editor.getWindowToken(), 0);
         editor.clearFocus();
+        loadedPackage = null;
+        templateId = null;
+        linkedTemplateId = "";
+        linkedTemplateName = "";
+        dirty = false;
+        clearBatchPicker();
         setEditing(false);
     }
 
     private void markEdited() {
-        if (!populating && loadedPackage != null && available) {
+        if (!populating && (loadedPackage != null || templateId != null) && available) {
             dirty = true;
             saved = false;
             showStatus("有未保存的修改", false);
@@ -834,14 +1083,14 @@ public final class ProfileActivity extends Activity {
     }
 
     private void save() {
+        if (!available || !linkedTemplateId.isEmpty()) return;
         try {
-            if (maskFingerprint.isChecked() && deviceId.isEmpty()) {
+            if (templateId == null && maskFingerprint.isChecked() && deviceId.isEmpty()) {
                 deviceId = Profile.newDeviceId();
             }
             Profile profile = new Profile(enabled.isChecked(), maskSim.isChecked(),
                     carrier.value, language.value, timeZone.value,
-                    maskFingerprint.isChecked(), maskUsage.isChecked(), deviceId, maskLocation.isChecked(),
-                    latitude.getText().toString(), longitude.getText().toString());
+                    maskFingerprint.isChecked(), maskUsage.isChecked(), protectLocation.isChecked(), deviceId);
             Map<String, String> simValues = new HashMap<>();
             for (String key : SimProfile.KEYS) simValues.put(key, simFields.get(key).getText().toString());
             profile.sim = new SimProfile(simValues);
@@ -850,13 +1099,12 @@ public final class ProfileActivity extends Activity {
                 showStatus("请至少选择一项要隐藏或替换的信息。", true);
                 return;
             }
-            if (profile.save(profileApplication().preferences(loadedPackage))) {
+            if (templateId != null) {
+                saveTemplate(profile);
+            } else if (profile.save(profileApplication().preferences(loadedPackage))) {
                 profileApplication().rememberConfiguredApp(loadedPackage);
                 refreshCatalog();
-                populate(profile.enabled, profile.maskSim, profile.carrier.country,
-                        profile.language, profile.timeZone, profile.maskFingerprint, profile.maskUsage,
-                        profile.maskLocation, profile.latitude, profile.longitude);
-                populateSim(profile.sim);
+                populate(profile);
                 dirty = false;
                 saved = true;
                 showStatus("已保存。请强行停止目标应用，再重新打开。", false);
@@ -868,6 +1116,54 @@ public final class ProfileActivity extends Activity {
         } catch (RuntimeException e) {
             showStatus("无法写入远程配置，请确认 LSPosed 已连接后重试。", true);
         }
+    }
+
+    private void saveTemplate(Profile profile) {
+        ProfileTemplates.Store store = profileApplication().templates();
+        if (!store.save(templateId, templateName.getText().toString(), profile)) {
+            showStatus("模板写入失败，请重试。", true);
+            return;
+        }
+        boolean firstSave = !templatePersisted;
+        templatePersisted = true;
+        templates = store.snapshot();
+        populate(profile);
+        populating = true;
+        templateName.setText(templates.name(templateId));
+        populating = false;
+        dirty = false;
+        saved = true;
+        renderTemplates();
+        showTarget();
+        refreshCatalog();
+        showStatus(firstSave ? "模板已保存，可以批量选择应用。"
+                : "模板已保存。请强行停止关联应用，再重新打开。", false);
+        if (firstSave) chooseTemplateApps();
+    }
+
+    private void confirmDeleteTemplate() {
+        String id = templateId;
+        new AlertDialog.Builder(this)
+                .setTitle("删除此模板？")
+                .setMessage("关联应用会解除关联，并恢复各自原有的独立配置。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除模板", (dialog, which) -> {
+                    try {
+                        ProfileTemplates.Store store = profileApplication().templates();
+                        if (!store.delete(id)) {
+                            showStatus("删除失败，请重试。", true);
+                            return;
+                        }
+                        templates = store.snapshot();
+                        closeEditor();
+                        renderTemplates();
+                        refreshCatalog();
+                        toast("模板已删除，请重新启动原来关联的应用。");
+                    } catch (RuntimeException e) {
+                        showStatus("无法删除模板，请确认 LSPosed 已连接后重试。", true);
+                    }
+                })
+                .show();
     }
 
     private void openTargetSettings() {
@@ -887,8 +1183,10 @@ public final class ProfileActivity extends Activity {
     private void updateConnection() {
         ProfileApplication app = profileApplication();
         frameworkStatus.setText(app.connection());
+        if (!app.isConnected()) templates = null;
+        renderTemplates();
         if (resumed) refreshCatalog();
-        if (loadedPackage == null || available == app.isConnected()) {
+        if (!editing || available == app.isConnected()) {
             return;
         }
         available = app.isConnected();
@@ -897,33 +1195,36 @@ public final class ProfileActivity extends Activity {
         } else if (dirty) {
             showStatus("有未保存的修改", false);
         } else {
-            readProfile();
+            readTarget();
         }
     }
 
     private void showStatus(String message, boolean warn) {
         warning = warn;
-        enabled.setEnabled(available);
-        regionPicker.setEnabled(available);
-        maskSim.setEnabled(available);
-        carrier.setEnabled(available);
-        for (EditText field : simFields.values()) field.setEnabled(available);
-        language.setEnabled(available);
-        timeZone.setEnabled(available);
-        maskFingerprint.setEnabled(available);
-        maskUsage.setEnabled(available);
-        maskLocation.setEnabled(available);
-        cityPicker.setEnabled(available);
-        latitude.setEnabled(available);
-        longitude.setEnabled(available);
+        boolean canEdit = available && linkedTemplateId.isEmpty();
+        enabled.setEnabled(canEdit);
+        regionPicker.setEnabled(canEdit);
+        maskSim.setEnabled(canEdit);
+        carrier.setEnabled(canEdit);
+        for (EditText field : simFields.values()) field.setEnabled(canEdit);
+        language.setEnabled(canEdit);
+        timeZone.setEnabled(canEdit);
+        maskFingerprint.setEnabled(canEdit);
+        maskUsage.setEnabled(canEdit);
+        protectLocation.setEnabled(canEdit);
+        templateName.setEnabled(canEdit);
+        templateApps.setEnabled(available && !dirty);
+        deleteTemplate.setEnabled(available && !dirty);
+        linkedTemplate.setEnabled(available);
         status.setText(message);
         status.setTextColor(getColor(warn ? R.color.warning_text : R.color.text_muted));
         status.setBackground(warn ? rounded(R.color.warning_bg, 10, 0) : null);
         status.setPadding(warn ? dp(10) : 0, warn ? dp(7) : 0, warn ? dp(10) : 0, warn ? dp(7) : 0);
-        appInfo.setVisibility(available && !dirty && (saved || enabled.isChecked())
+        appInfo.setVisibility(templateId == null && available && !dirty && (saved || enabled.isChecked())
                 ? View.VISIBLE : View.GONE);
-        saveButton.setEnabled(available && dirty);
-        saveButton.setText(saved ? "已保存" : "保存配置");
+        saveButton.setVisibility(linkedTemplateId.isEmpty() ? View.VISIBLE : View.GONE);
+        saveButton.setEnabled(canEdit && dirty);
+        saveButton.setText(saved ? "已保存" : templateId != null ? "保存模板" : "保存配置");
         styleButton(saveButton, saveButton.isEnabled() ? R.color.accent : R.color.field,
                 saveButton.isEnabled() ? R.color.on_accent : R.color.text_muted, 0, 14);
     }
@@ -1011,24 +1312,6 @@ public final class ProfileActivity extends Activity {
         caption.setLabelFor(view.getId());
         add(parent, caption, margin);
         add(parent, view, 5);
-        return view;
-    }
-
-    private EditText coordinateField(LinearLayout parent, String label, String hint, int margin) {
-        EditText view = field(parent, label, hint, margin);
-        view.setKeyListener(DigitsKeyListener.getInstance(Locale.US, true, true));
-        view.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
-
-            @Override
-            public void onTextChanged(CharSequence text, int start, int before, int count) {
-                markEdited();
-            }
-
-            @Override
-            public void afterTextChanged(Editable text) {}
-        });
         return view;
     }
 

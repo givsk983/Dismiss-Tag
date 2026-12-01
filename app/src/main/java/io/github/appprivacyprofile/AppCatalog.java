@@ -25,15 +25,21 @@ final class AppCatalog {
     final Map<String, Entry> byPackage = new HashMap<>();
     final List<Entry> installed = new ArrayList<>();
     final List<Entry> configured = new ArrayList<>();
+    ProfileTemplates templates;
     // A failed or unavailable scope query is distinct from an empty scope.
     private Set<String> scope;
     boolean configurationScanComplete;
     boolean installedListUnavailable;
 
     static AppCatalog load(PackageManager packages, LauncherApps launcher, XposedService service,
-                           SharedPreferences savedApps) {
+                           SharedPreferences savedApps, ProfileTemplates.Store templates) {
         AppCatalog result = new AppCatalog();
         if (service != null) {
+            try {
+                result.templates = templates.snapshot();
+            } catch (RuntimeException ignored) {
+                // The independent profiles can still be listed.
+            }
             try {
                 result.scope = new HashSet<>(service.getScope());
             } catch (RuntimeException ignored) {
@@ -63,8 +69,9 @@ final class AppCatalog {
         Set<String> candidates = new HashSet<>(installed.keySet());
         candidates.addAll(saved);
         if (result.scope != null) candidates.addAll(result.scope);
+        if (result.templates != null) candidates.addAll(result.templates.assignedApps());
 
-        result.configurationScanComplete = service != null;
+        result.configurationScanComplete = service != null && result.templates != null;
         SharedPreferences.Editor index = savedApps.edit();
         boolean foundSavedApp = false;
         for (String name : candidates) {
@@ -79,7 +86,11 @@ final class AppCatalog {
             }
             boolean configured = saved.contains(name);
             Boolean enabled = null;
-            if (service != null) {
+            String templateId = result.templates == null ? "" : result.templates.assignedTo(name);
+            if (!templateId.isEmpty()) {
+                configured = true;
+                enabled = result.templates.enabled(templateId);
+            } else if (service != null) {
                 try {
                     SharedPreferences remote = service.getRemotePreferences(Profile.preferencesName(name));
                     configured = remote.contains(Profile.KEY_ENABLED);
@@ -97,7 +108,8 @@ final class AppCatalog {
             boolean known = Boolean.TRUE.equals(result.inScope(name)) || configured;
             if (app == null && !known) continue;
             String label = app == null ? name : app.loadLabel(packages).toString();
-            Entry entry = new Entry(name, label, app, configured, enabled);
+            String templateName = templateId.isEmpty() ? "" : result.templates.name(templateId);
+            Entry entry = new Entry(name, label, app, configured, enabled, templateName);
             result.byPackage.put(name, entry);
             if (app != null || (result.installedListUnavailable && known)) result.installed.add(entry);
             if (configured) result.configured.add(entry);
@@ -130,13 +142,16 @@ final class AppCatalog {
         final ApplicationInfo application;
         final boolean configured;
         final Boolean enabled;
+        final String templateName;
 
-        Entry(String packageName, String label, ApplicationInfo application, boolean configured, Boolean enabled) {
+        Entry(String packageName, String label, ApplicationInfo application, boolean configured,
+              Boolean enabled, String templateName) {
             this.packageName = packageName;
             this.label = label;
             this.application = application;
             this.configured = configured;
             this.enabled = enabled;
+            this.templateName = templateName;
         }
     }
 }

@@ -7,6 +7,7 @@ import java.time.ZoneId;
 import java.security.SecureRandom;
 import java.util.IllformedLocaleException;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 final class Profile {
@@ -23,20 +24,15 @@ final class Profile {
     final String timeZone;
     final boolean maskFingerprint;
     final boolean maskUsage;
+    final boolean protectLocation;
     final String deviceId;
-    final boolean maskLocation;
-    final String latitude;
-    final String longitude;
-
     Profile(boolean enabled, boolean maskSim, String country, String language, String timeZone,
             boolean maskFingerprint, boolean maskUsage, String deviceId) {
-        this(enabled, maskSim, country, language, timeZone, maskFingerprint, maskUsage, deviceId,
-                false, "", "");
+        this(enabled, maskSim, country, language, timeZone, maskFingerprint, maskUsage, false, deviceId);
     }
 
     Profile(boolean enabled, boolean maskSim, String country, String language, String timeZone,
-            boolean maskFingerprint, boolean maskUsage, String deviceId, boolean maskLocation,
-            String latitude, String longitude) {
+            boolean maskFingerprint, boolean maskUsage, boolean protectLocation, String deviceId) {
         this.enabled = enabled;
         this.maskSim = maskSim;
         this.carrier = CarrierProfile.forCountry(country);
@@ -44,14 +40,8 @@ final class Profile {
         this.timeZone = normalizeTimeZone(timeZone);
         this.maskFingerprint = maskFingerprint;
         this.maskUsage = maskUsage;
+        this.protectLocation = protectLocation;
         this.deviceId = deviceId.matches("[0-9a-f]{16}") ? deviceId : "";
-        this.maskLocation = maskLocation;
-        this.latitude = latitude.trim();
-        this.longitude = longitude.trim();
-        if (maskLocation) {
-            validateCoordinate(this.latitude, 90, "纬度");
-            validateCoordinate(this.longitude, 180, "经度");
-        }
     }
 
     static boolean isTargetPackage(String name) {
@@ -64,39 +54,55 @@ final class Profile {
     }
 
     static Profile read(SharedPreferences preferences) {
-        Profile profile = new Profile(preferences.getBoolean(KEY_ENABLED, false),
-                preferences.getBoolean("mask_sim", false), preferences.getString("country", ""),
-                preferences.getString("language", ""), preferences.getString("time_zone", ""),
-                preferences.getBoolean("mask_fingerprint", false), preferences.getBoolean("mask_usage", false),
-                preferences.getString("device_id", ""), preferences.getBoolean("mask_location", false),
-                preferences.getString("latitude", ""), preferences.getString("longitude", ""));
-        profile.sim = SimProfile.read(preferences);
+        Map<String, ?> values = preferences.getAll();
+        return read(values, "", string(values, "device_id"));
+    }
+
+    static Profile read(Map<String, ?> values, String prefix, String deviceId) {
+        Profile profile = new Profile(flag(values, prefix + KEY_ENABLED), flag(values, prefix + "mask_sim"),
+                string(values, prefix + "country"), string(values, prefix + "language"),
+                string(values, prefix + "time_zone"), flag(values, prefix + "mask_fingerprint"),
+                flag(values, prefix + "mask_usage"), flag(values, prefix + "protect_location"), deviceId);
+        profile.sim = SimProfile.read(values, prefix);
         if (profile.maskSim) profile.sim.validate(profile.carrier);
         return profile;
     }
 
+    static String string(Map<String, ?> values, String key) {
+        Object value = values.get(key);
+        return value == null ? "" : (String) value;
+    }
+
+    static boolean flag(Map<String, ?> values, String key) {
+        Object value = values.get(key);
+        return value != null && (Boolean) value;
+    }
+
     boolean save(SharedPreferences preferences) {
-        if (maskSim) sim.validate(carrier);
         SharedPreferences.Editor editor = preferences.edit();
-        sim.write(editor);
-        return editor.putBoolean(KEY_ENABLED, enabled).putBoolean("mask_sim", maskSim)
-                .putString("country", carrier.country).putString("language", language)
-                .putString("time_zone", timeZone).putBoolean("mask_fingerprint", maskFingerprint)
-                .putBoolean("mask_usage", maskUsage).putString("device_id", deviceId)
-                .putBoolean("mask_location", maskLocation).putString("latitude", latitude)
-                .putString("longitude", longitude).commit();
+        write(editor, "");
+        return editor.putString("device_id", deviceId).commit();
+    }
+
+    void write(SharedPreferences.Editor editor, String prefix) {
+        if (maskSim) sim.validate(carrier);
+        sim.write(editor, prefix);
+        editor.putBoolean(prefix + KEY_ENABLED, enabled).putBoolean(prefix + "mask_sim", maskSim)
+                .putString(prefix + "country", carrier.country).putString(prefix + "language", language)
+                .putString(prefix + "time_zone", timeZone).putBoolean(prefix + "mask_fingerprint", maskFingerprint)
+                .putBoolean(prefix + "mask_usage", maskUsage).putBoolean(prefix + "protect_location", protectLocation);
     }
 
     boolean applies() {
         return enabled && (maskSim || !language.isEmpty() || !timeZone.isEmpty()
-                || maskFingerprint || maskUsage || maskLocation);
+                || maskFingerprint || maskUsage || protectLocation);
     }
 
     static String newDeviceId() {
         return String.format(Locale.ROOT, "%016x", new SecureRandom().nextLong());
     }
 
-    private static void validateCoordinate(String text, int limit, String label) {
+    static void validateCoordinate(String text, int limit, String label) {
         if (!DECIMAL.matcher(text).matches()
                 || new BigDecimal(text).abs().compareTo(BigDecimal.valueOf(limit)) > 0) {
             throw new IllegalArgumentException(label + "请输入 −" + limit + " 到 " + limit + " 之间的数字。");

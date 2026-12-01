@@ -12,10 +12,12 @@ try {
     New-Item -ItemType Directory -Force $output | Out-Null
     # Standalone BuildConfig avoids requiring an APK build before running these checks.
     $buildConfig = Join-Path $output 'BuildConfig.java'
-    Set-Content -LiteralPath $buildConfig -Encoding UTF8 -Value 'package io.github.appprivacyprofile; final class BuildConfig { static final String APPLICATION_ID = "io.github.appprivacyprofile"; }'
+    Set-Content -LiteralPath $buildConfig -Encoding Ascii -Value 'package io.github.appprivacyprofile; final class BuildConfig { static final String APPLICATION_ID = "io.github.appprivacyprofile"; }'
     $source = 'app/src/main/java/io/github/appprivacyprofile'
-    javac -encoding UTF-8 -d $output -cp $androidJar "$source/CarrierProfile.java" "$source/SimProfile.java" "$source/Profile.java" $buildConfig 'tests/io/github/appprivacyprofile/SimProfileChecks.java'
+    javac -encoding UTF-8 -d $output -cp $androidJar "$source/CarrierProfile.java" "$source/SimProfile.java" "$source/Profile.java" "$source/ProfileTemplates.java" $buildConfig 'tests/io/github/appprivacyprofile/SimProfileChecks.java' 'tests/io/github/appprivacyprofile/ProfileTemplateChecks.java'
     if ($LASTEXITCODE -ne 0) { throw 'SIM check compilation failed.' }
     java -cp "$output;$androidJar" io.github.appprivacyprofile.SimProfileChecks
     if ($LASTEXITCODE -ne 0) { throw 'SIM regression checks failed.' }
+    java -cp "$output;$androidJar" io.github.appprivacyprofile.ProfileTemplateChecks
+    if ($LASTEXITCODE -ne 0) { throw 'Template regression checks failed.' }
 } finally { Pop-Location }

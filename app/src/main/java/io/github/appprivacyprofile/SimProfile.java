@@ -23,9 +23,9 @@ final class SimProfile {
         if (get("name").length() > 64) throw new IllegalArgumentException("运营商名称最多 64 个字符");
     }
 
-    static SimProfile read(SharedPreferences prefs) {
+    static SimProfile read(Map<String, ?> preferences, String prefix) {
         Map<String, String> values = new LinkedHashMap<>();
-        for (String key : KEYS) values.put(key, prefs.getString("sim_" + key, ""));
+        for (String key : KEYS) values.put(key, Profile.string(preferences, prefix + "sim_" + key));
         return new SimProfile(values);
     }
 
@@ -35,8 +35,8 @@ final class SimProfile {
         }
     }
 
-    void write(SharedPreferences.Editor editor) {
-        for (String key : KEYS) editor.putString("sim_" + key, get(key));
+    void write(SharedPreferences.Editor editor, String prefix) {
+        for (String key : KEYS) editor.putString(prefix + "sim_" + key, get(key));
     }
 
     String get(String key) { return values.get(key); }

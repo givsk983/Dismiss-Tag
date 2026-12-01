@@ -11,8 +11,8 @@ android {
         applicationId 'io.github.appprivacyprofile'
         minSdk 26
         targetSdk 34
-        versionCode 12
-        versionName '0.0.9'
+        versionCode 19
+        versionName '0.0.16'
     }
 
     buildFeatures {
@@ -32,6 +32,7 @@ android {
 }
 
 dependencies {
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
     compileOnly 'io.github.libxposed:api:101.0.1'
     implementation('io.github.libxposed:service:101.0.0') {
         // The service and Binder interface use Java and have no Kotlin runtime references.
