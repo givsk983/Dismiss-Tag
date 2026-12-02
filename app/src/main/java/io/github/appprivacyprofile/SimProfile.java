@@ -1,7 +1,9 @@
 package io.github.appprivacyprofile;
 
 import android.content.SharedPreferences;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -27,6 +29,19 @@ final class SimProfile {
         Map<String, String> values = new LinkedHashMap<>();
         for (String key : KEYS) values.put(key, Profile.string(preferences, prefix + "sim_" + key));
         return new SimProfile(values);
+    }
+
+    static List<String> regionConflicts(Map<String, String> draft, CarrierProfile carrier) {
+        List<String> conflicts = new ArrayList<>();
+        String name = draft.getOrDefault("name", "").trim();
+        String operator = draft.getOrDefault("operator", "").trim();
+        String country = draft.getOrDefault("iso", "").trim();
+        String imsi = draft.getOrDefault("imsi", "").trim();
+        if (!name.isEmpty() && !name.equalsIgnoreCase(carrier.name)) conflicts.add("name");
+        if (!operator.isEmpty() && !operator.equals(carrier.operator)) conflicts.add("operator");
+        if (!country.isEmpty() && !country.equalsIgnoreCase(carrier.country)) conflicts.add("iso");
+        if (!imsi.isEmpty() && !imsi.startsWith(carrier.operator)) conflicts.add("imsi");
+        return conflicts;
     }
 
     void validate(CarrierProfile carrier) {

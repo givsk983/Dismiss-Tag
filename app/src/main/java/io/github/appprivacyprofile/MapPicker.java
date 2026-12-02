@@ -1,19 +1,29 @@
 package io.github.appprivacyprofile;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.location.Location;
+import android.location.LocationManager;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
@@ -37,7 +47,7 @@ final class MapPicker {
         void picked(String latitude, String longitude);
     }
 
-    private final Activity activity;
+    private final SystemLocationActivity activity;
     private final Selection selection;
     private final SharedPreferences preferences;
     private final WebView map;
@@ -46,19 +56,22 @@ final class MapPicker {
     private final Button amapTab;
     private final Button amapSettings;
     private final Button confirm;
+    private final Button realLocationButton;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable waitForRestore = this::awaitLocationRestore;
+    private RealLocationRequest locationRequest;
+    private long restoreDeadline;
     private String latitude;
     private String longitude;
     private int zoom = 13;
     private String pageUrl;
     private String initializer;
     private boolean amap;
+    private boolean amapRealCenter;
     private boolean ready;
+    private int pageGeneration;
 
-    static void show(Activity activity, String latitude, String longitude, Selection selection) {
-        new MapPicker(activity, latitude, longitude, selection);
-    }
-
-    private MapPicker(Activity activity, String latitude, String longitude, Selection selection) {
+    MapPicker(SystemLocationActivity activity, String latitude, String longitude, Selection selection) {
         this.activity = activity;
         this.selection = selection;
         preferences = activity.getSharedPreferences("map_picker", Context.MODE_PRIVATE);
@@ -82,7 +95,24 @@ final class MapPicker {
         amapTab = action(tabs, "高德地图", this::selectAmap);
         map = new WebView(activity);
         int height = (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.46f);
-        content.addView(map, new LinearLayout.LayoutParams(-1, height));
+        FrameLayout viewport = new FrameLayout(activity);
+        viewport.addView(map, new FrameLayout.LayoutParams(-1, -1));
+        realLocationButton = new Button(activity);
+        realLocationButton.setAllCaps(false);
+        realLocationButton.setText("回到真实位置");
+        realLocationButton.setTextSize(13);
+        realLocationButton.setTextColor(activity.getColor(R.color.accent));
+        realLocationButton.setMinHeight(dp(48));
+        realLocationButton.setPadding(dp(12), 0, dp(12), 0);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(activity.getColor(R.color.surface));
+        background.setCornerRadius(dp(8));
+        background.setStroke(dp(1), activity.getColor(R.color.outline));
+        realLocationButton.setBackground(new RippleDrawable(ColorStateList.valueOf(activity.getColor(R.color.selected)),
+                background, null));
+        realLocationButton.setOnClickListener(view -> requestRealLocation());
+        viewport.addView(realLocationButton, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
+        content.addView(viewport, new LinearLayout.LayoutParams(-1, height));
         LinearLayout actions = row(content);
         action(actions, "城市预设", this::chooseCity);
         action(actions, "重试底图", this::retry);
@@ -91,8 +121,11 @@ final class MapPicker {
         dialog = new AlertDialog.Builder(activity).setTitle("在地图上选点").setView(content)
                 .setNegativeButton("取消", null).setPositiveButton("使用此坐标", null).create();
         dialog.setOnDismissListener(view -> {
-            content.removeView(map);
+            main.removeCallbacks(waitForRestore);
+            if (locationRequest != null) locationRequest.cancel();
+            viewport.removeView(map);
             map.destroy();
+            activity.onMapPickerDismissed(this);
         });
         dialog.show();
         confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
@@ -144,7 +177,7 @@ final class MapPicker {
                         .appendQueryParameter("zoom", Integer.toString(Math.max(3, Math.min(18, zoom))))
                         .appendQueryParameter("key", preferences.getString(KEY, ""))
                         .appendQueryParameter("jscode", preferences.getString(SECURITY_CODE, "")).build();
-                initializer = "startPicker(" + JSONObject.quote(url.toString()) + ")";
+                initializer = "startPicker(" + JSONObject.quote(url.toString()) + "," + amapRealCenter + ")";
             } else {
                 page = readAsset(activity, "location_picker.html");
                 JSONArray cities = new JSONArray();
@@ -156,13 +189,18 @@ final class MapPicker {
                         + "," + zoom + "," + readAsset(activity, "offline_land.json") + "," + cities + ")";
             }
             amap = useAmap;
+            if (!amap) amapRealCenter = false;
             ready = false;
             confirm.setEnabled(false);
             osmTab.setEnabled(amap);
             amapTab.setEnabled(!amap);
             amapSettings.setVisibility(amap ? View.VISIBLE : View.GONE);
+            FrameLayout.LayoutParams buttonLayout = (FrameLayout.LayoutParams) realLocationButton.getLayoutParams();
+            buttonLayout.setMarginEnd(dp(8));
+            buttonLayout.bottomMargin = dp(amap ? 64 : 56);
+            realLocationButton.setLayoutParams(buttonLayout);
             preferences.edit().putBoolean(AMAP_SELECTED, amap).apply();
-            pageUrl = BASE_URL + (amap ? "amap" : "street");
+            pageUrl = BASE_URL + (amap ? "amap" : "street") + "/" + (++pageGeneration);
             map.getSettings().setDomStorageEnabled(amap);
             map.loadDataWithBaseURL(pageUrl, page, "text/html", "UTF-8", null);
         } catch (IOException | JSONException e) {
@@ -174,7 +212,9 @@ final class MapPicker {
         try {
             JSONArray point = new JSONArray(result);
             if (amap) {
+                if (point.length() == 0) return amapRealCenter;
                 setAmapPoint(point.getString(0));
+                amapRealCenter = false;
             } else {
                 if (!point.getBoolean(2)) {
                     latitude = point.getString(0);
@@ -200,11 +240,105 @@ final class MapPicker {
             next.run();
             return;
         }
+        String current = pageUrl;
         map.evaluateJavascript("getSelection()", result -> {
-            if (!dialog.isShowing()) return;
+            if (!dialog.isShowing() || !current.equals(pageUrl)) return;
             readPosition(result);
             next.run();
         });
+    }
+
+    void close() {
+        dialog.dismiss();
+    }
+
+    private void requestRealLocation() {
+        realLocationButton.setEnabled(false);
+        if (GoogleFusedLocation.hasLocationPermission(activity)) onLocationPermissionResult();
+        else activity.requestMapLocationPermission();
+    }
+
+    void onLocationPermissionResult() {
+        if (!dialog.isShowing()) return;
+        if (!GoogleFusedLocation.hasLocationPermission(activity)) {
+            locationFailed("请授予位置权限后再试。");
+            return;
+        }
+        LocationManager manager = activity.getSystemService(LocationManager.class);
+        if (Build.VERSION.SDK_INT >= 28 && !manager.isLocationEnabled()) {
+            locationFailed("请打开 Android 的位置开关后再试。");
+            return;
+        }
+        if (!activity.hasVirtualLocation()) {
+            findRealLocation();
+            return;
+        }
+        AlertDialog restore = new AlertDialog.Builder(activity).setTitle("停止虚拟定位？")
+                .setMessage("停止虚拟定位后，将地图移到设备的真实位置。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("停止并定位", (view, which) -> stopVirtualLocation())
+                .create();
+        restore.setOnDismissListener(view -> {
+            if (restoreDeadline == 0) realLocationButton.setEnabled(true);
+        });
+        restore.show();
+    }
+
+    private void stopVirtualLocation() {
+        if (!activity.restoreLocationForMap()) {
+            locationFailed("无法停止虚拟定位，请稍后重试。");
+            return;
+        }
+        realLocationButton.setText("正在恢复定位…");
+        restoreDeadline = SystemClock.elapsedRealtime() + 40000;
+        main.postDelayed(waitForRestore, 250);
+    }
+
+    private void awaitLocationRestore() {
+        if (!dialog.isShowing()) return;
+        if (!activity.hasVirtualLocation()) {
+            restoreDeadline = 0;
+            findRealLocation();
+        } else if (SystemClock.elapsedRealtime() >= restoreDeadline) {
+            restoreDeadline = 0;
+            locationFailed("系统定位尚未恢复，请在系统定位页重试恢复。");
+        } else {
+            main.postDelayed(waitForRestore, 250);
+        }
+    }
+
+    private void findRealLocation() {
+        realLocationButton.setText("正在获取真实位置…");
+        locationRequest = new RealLocationRequest(activity, this::showRealLocation);
+        locationRequest.start();
+    }
+
+    private void showRealLocation(Location location) {
+        locationRequest = null;
+        if (location == null) {
+            locationFailed("暂时无法获取真实位置，请稍后重试。");
+            return;
+        }
+        latitude = AmapCoordinates.decimal(location.getLatitude());
+        longitude = AmapCoordinates.decimal(location.getLongitude());
+        zoom = 16;
+        restoreLocationButton();
+        if (amap || !ready) {
+            amapRealCenter = amap;
+            load(amap);
+        } else {
+            map.evaluateJavascript("setCenter(" + latitude + "," + longitude + "," + zoom + ")", null);
+        }
+    }
+
+    private void locationFailed(String message) {
+        restoreLocationButton();
+        toast(message);
+    }
+
+    private void restoreLocationButton() {
+        realLocationButton.setText("回到真实位置");
+        realLocationButton.setEnabled(true);
     }
 
     private void selectAmap() {
@@ -297,6 +431,10 @@ final class MapPicker {
 
     private void toast(String message) {
         Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
     }
 
     private LinearLayout row(LinearLayout content) {

@@ -71,9 +71,6 @@
   }
 
   function setInitialPosition(latitude, longitude, level, outlines, presets) {
-    original = [latitude, longitude];
-    moved = false;
-    zoom = level;
     land = outlines.map(ring => {
       const points = ring.map(([lon, lat]) => project(lon, lat));
       const xs = points.map(point => point[0]);
@@ -81,11 +78,18 @@
       return {points, west: Math.min(...xs), east: Math.max(...xs), north: Math.min(...ys), south: Math.max(...ys)};
     });
     cities = presets.map(([name, lat, lon]) => [name, ...project(lon, lat)]);
+    setCenter(latitude, longitude, level);
+    return true;
+  }
+
+  function setCenter(latitude, longitude, level) {
+    original = [latitude, longitude];
+    moved = false;
+    zoom = level;
     const center = project(longitude, latitude);
     x = center[0] * world();
     y = center[1] * world();
     render();
-    return true;
   }
 
   function getSelection() {

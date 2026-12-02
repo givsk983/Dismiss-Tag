@@ -35,6 +35,9 @@ import java.util.concurrent.TimeUnit;
 public final class SystemLocationActivity extends Activity {
     private static final int LOCATION_CHECK_PERMISSION = 1;
     private static final int LOCATION_START_PERMISSION = 2;
+    private static final int MAP_LOCATION_PERMISSION = 3;
+    private static final int NOTIFICATION_PERMISSION = 4;
+    private static final String NOTIFICATION_REQUESTED = "notification_permission_requested";
     private final SharedPreferences.OnSharedPreferenceChangeListener locationObserver =
             (preferences, key) -> renderLocationState();
     private EditText latitude;
@@ -44,6 +47,7 @@ public final class SystemLocationActivity extends Activity {
     private Switch matchCell;
     private Switch syncGoogle;
     private SharedPreferences locationState;
+    private MapPicker mapPicker;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -63,7 +67,7 @@ public final class SystemLocationActivity extends Activity {
         longitude = field(position, "经度（−180 至 180）", "例如 116.4074", true);
         latitude.setText(locationState.getString(SystemLocationService.LATITUDE, ""));
         longitude.setText(locationState.getString(SystemLocationService.LONGITUDE, ""));
-        button(position, "在地图上选点", () -> MapPicker.show(this, value(latitude), value(longitude), (lat, lon) -> {
+        button(position, "在地图上选点", () -> mapPicker = new MapPicker(this, value(latitude), value(longitude), (lat, lon) -> {
             latitude.setText(lat);
             longitude.setText(lon);
         }), false);
@@ -124,6 +128,11 @@ public final class SystemLocationActivity extends Activity {
         super.onStop();
     }
 
+    @Override protected void onDestroy() {
+        if (mapPicker != null) mapPicker.close();
+        super.onDestroy();
+    }
+
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString(SystemLocationService.LATITUDE, value(latitude));
@@ -135,9 +144,24 @@ public final class SystemLocationActivity extends Activity {
     }
 
     private void startLocation(boolean requestGooglePermission) {
+        if (((ProfileApplication) getApplication()).updater.installing()) {
+            locationStatus.setText("正在安装更新，请完成后再启动系统定位。");
+            return;
+        }
+        if (SystemLocationService.stopping()) {
+            locationStatus.setText("正在恢复系统定位设置，请稍后重试。");
+            return;
+        }
         try {
             Profile.validateCoordinate(value(latitude), 90, "纬度");
             Profile.validateCoordinate(value(longitude), 180, "经度");
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    && !locationState.getBoolean(NOTIFICATION_REQUESTED, false)) {
+                locationState.edit().putBoolean(NOTIFICATION_REQUESTED, true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION);
+                return;
+            }
             if (requestGooglePermission && syncGoogle.isChecked() && GoogleFusedLocation.available(this)
                     && !GoogleFusedLocation.hasLocationPermission(this)) {
                 requestLocationPermission(LOCATION_START_PERMISSION);
@@ -149,33 +173,46 @@ public final class SystemLocationActivity extends Activity {
         }
     }
 
-    private void sendLocationCommand(String action) {
-        Intent command = new Intent(this, SystemLocationService.class).setAction(action);
-        if (SystemLocationService.START.equals(action)) {
-            String lat = value(latitude);
-            String lon = value(longitude);
-            locationState.edit().putString(SystemLocationService.LATITUDE, lat)
-                    .putString(SystemLocationService.LONGITUDE, lon).apply();
-            command.putExtra(SystemLocationService.LATITUDE, lat).putExtra(SystemLocationService.LONGITUDE, lon)
-                    .putExtra(SystemLocationService.MATCH_CELL, matchCell.isChecked())
-                    .putExtra(SystemLocationService.SYNC_GOOGLE, syncGoogle.isChecked());
-        }
+    boolean restoreLocationForMap() {
+        return sendLocationCommand(SystemLocationService.STOP);
+    }
+
+    boolean hasVirtualLocation() {
+        return SystemLocationService.hasSession(locationState);
+    }
+
+    private boolean sendLocationCommand(String action) {
         try {
-            startForegroundService(command);
+            if (SystemLocationService.STOP.equals(action)) {
+                SystemLocationService.requestStop(this);
+                stopLocation.setEnabled(false);
+            } else {
+                String lat = value(latitude);
+                String lon = value(longitude);
+                locationState.edit().putString(SystemLocationService.LATITUDE, lat)
+                        .putString(SystemLocationService.LONGITUDE, lon).apply();
+                startForegroundService(new Intent(this, SystemLocationService.class).setAction(action)
+                        .putExtra(SystemLocationService.LATITUDE, lat).putExtra(SystemLocationService.LONGITUDE, lon)
+                        .putExtra(SystemLocationService.MATCH_CELL, matchCell.isChecked())
+                        .putExtra(SystemLocationService.SYNC_GOOGLE, syncGoogle.isChecked()));
+            }
             locationStatus.setText("正在处理系统定位…");
+            return true;
         } catch (RuntimeException e) {
             locationStatus.setText("无法启动系统定位服务，请检查系统限制。");
+            return false;
         }
     }
 
     private void renderLocationState() {
         boolean active = SystemLocationService.running();
         boolean pending = SystemLocationService.cleanupPending(locationState);
-        stopLocation.setEnabled(active || pending || SystemLocationService.starting());
-        stopLocation.setText(!active && pending ? "恢复系统定位设置" : "停止定位");
+        stopLocation.setEnabled(SystemLocationService.hasSession(locationState) && !SystemLocationService.stopping());
+        stopLocation.setText(SystemLocationService.stopLabel(locationState));
         String status = locationState.getString(SystemLocationService.STATUS, "系统虚拟定位未启用。");
-        if (!active && pending && status.startsWith("正在发布")) {
-            status = "上次定位会话已中断。可恢复系统定位设置，或重新开始。";
+        if (!active && !SystemLocationService.starting() && !SystemLocationService.stopping()
+                && status.startsWith("正在")) {
+            status = pending ? "上次定位会话已中断。可恢复系统定位设置，或重新开始。" : "系统虚拟定位未启用。";
         }
         locationStatus.setText(status);
     }
@@ -198,13 +235,25 @@ public final class SystemLocationActivity extends Activity {
                 Manifest.permission.ACCESS_COARSE_LOCATION}, requestCode);
     }
 
+    void requestMapLocationPermission() {
+        requestLocationPermission(MAP_LOCATION_PERMISSION);
+    }
+
+    void onMapPickerDismissed(MapPicker picker) {
+        if (mapPicker == picker) mapPicker = null;
+    }
+
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == LOCATION_START_PERMISSION) {
+        if (requestCode == NOTIFICATION_PERMISSION) {
+            startLocation(true);
+        } else if (requestCode == LOCATION_START_PERMISSION) {
             startLocation(false);
         } else if (requestCode == LOCATION_CHECK_PERMISSION) {
             if (GoogleFusedLocation.hasLocationPermission(this)) checkSystemLocation();
             else showLocationCheck("检查需要前台位置权限。可在系统的应用权限页授权后重试。");
+        } else if (requestCode == MAP_LOCATION_PERMISSION && mapPicker != null) {
+            mapPicker.onLocationPermissionResult();
         }
     }
 

@@ -1,5 +1,6 @@
 package io.github.appprivacyprofile;
 
+import android.Manifest;
 import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -9,6 +10,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.location.Location;
 import android.location.LocationManager;
@@ -50,6 +52,7 @@ public final class SystemLocationService extends Service {
     private static final ExecutorService CELL_LOOKUP = Executors.newSingleThreadExecutor();
     private static volatile boolean running;
     private static volatile boolean starting;
+    private static volatile boolean stopping;
 
     private SharedPreferences state;
     private LocationManager manager;
@@ -76,6 +79,22 @@ public final class SystemLocationService extends Service {
         return starting;
     }
 
+    static boolean stopping() {
+        return stopping;
+    }
+
+    static boolean hasSession(SharedPreferences state) {
+        return running || starting || stopping || cleanupPending(state);
+    }
+
+    static String stopLabel(SharedPreferences state) {
+        return !running && !starting && cleanupPending(state) ? "恢复系统定位设置" : "停止定位";
+    }
+
+    static void requestStop(Context context) {
+        context.startForegroundService(new Intent(context, SystemLocationService.class).setAction(STOP));
+    }
+
     static boolean cleanupPending(SharedPreferences state) {
         return providerCleanupPending(state) || state.getBoolean(MATCHED_CELL_PENDING, false);
     }
@@ -100,7 +119,9 @@ public final class SystemLocationService extends Service {
         }
         newestRequest = startId;
         starting = START.equals(intent.getAction());
+        stopping = STOP.equals(intent.getAction());
         foreground(starting && intent.getBooleanExtra(SYNC_GOOGLE, false));
+        status(stopping ? "正在恢复系统定位设置…" : "正在处理系统定位…");
         WORK.execute(() -> {
             if (!isCurrent(startId)) return;
             lastStart = startId;
@@ -253,7 +274,10 @@ public final class SystemLocationService extends Service {
         publicationStatus = summary;
         String full = googleStatus.isEmpty() ? summary : summary + "\n" + googleStatus;
         status(full);
-        getSystemService(NotificationManager.class).notify(NOTIFICATION, notification(full));
+        if (Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            getSystemService(NotificationManager.class).notify(NOTIFICATION, notification("系统虚拟定位正在运行。"));
+        }
     }
 
     private void updateGoogle(boolean enabled) {
@@ -342,14 +366,21 @@ public final class SystemLocationService extends Service {
     }
 
     private void finish(String summary) {
-        starting = false;
+        if (isCurrent(lastStart)) {
+            stopping = true;
+            starting = false;
+            status("正在恢复系统定位设置…");
+        }
         try {
             restore();
         } catch (IOException | RuntimeException e) {
             Log.w(CHANNEL, "System location cleanup failed", e);
             summary += " 有待恢复的系统设置，请重试停止。";
         }
-        status(summary);
+        if (isCurrent(lastStart)) {
+            stopping = false;
+            status(summary);
+        }
         stopSelf(lastStart);
     }
 
@@ -449,20 +480,23 @@ public final class SystemLocationService extends Service {
                 .setAction(STOP), flags);
         return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_privacy)
                 .setContentTitle("Root 系统虚拟定位").setContentText(summary).setOngoing(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentIntent(open).addAction(new Notification.Action.Builder(null, "停止定位", stop).build()).build();
     }
 
     @Override public void onDestroy() {
         destroyed = true;
         starting = false;
+        stopping = false;
         WORK.execute(() -> {
             if (!ownsProviders) return;
+            String summary = "系统虚拟定位已停止。";
             try {
                 restore();
-                status("系统虚拟定位已停止。");
             } catch (IOException | RuntimeException e) {
-                status("有待恢复的系统设置，请重试停止。");
+                summary = "有待恢复的系统设置，请重试停止。";
             }
+            status(summary);
         });
         super.onDestroy();
     }

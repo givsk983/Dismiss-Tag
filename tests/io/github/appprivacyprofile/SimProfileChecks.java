@@ -2,6 +2,7 @@ package io.github.appprivacyprofile;
 import android.content.SharedPreferences;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Standalone regression checks; compile with android.jar, run without a device. */
@@ -22,6 +23,21 @@ public final class SimProfileChecks {
         check(custom.mcc(CarrierProfile.US).equals("001"));
         check(custom.mnc(CarrierProfile.US).equals("01"));
         check(custom.country(CarrierProfile.US).equals("us"));
+        check(SimProfile.regionConflicts(Map.of(), CarrierProfile.US).isEmpty());
+        check(SimProfile.regionConflicts(Map.of("name", " T-Mobile ", "operator", "310260", "iso", "US",
+                "imsi", "310260123456789"), CarrierProfile.US).isEmpty());
+        Map<String, String> draft = new HashMap<>(custom.values);
+        List<String> conflicts = SimProfile.regionConflicts(draft, CarrierProfile.JP);
+        check(conflicts.equals(List.of("name", "operator", "iso", "imsi")));
+        check(draft.equals(custom.values));
+        conflicts.forEach(draft::remove);
+        SimProfile preset = new SimProfile(draft);
+        preset.validate(CarrierProfile.JP);
+        for (String key : List.of("iccid", "number", "gid1", "gid2")) {
+            check(preset.get(key).equals(custom.get(key)));
+        }
+        check(SimProfile.regionConflicts(Map.of("imsi", "440101234567890", "iso", "US"),
+                CarrierProfile.JP).equals(List.of("iso")));
         rejects(Map.of("operator", "1234"));
         rejects(Map.of("imsi", "123"));
         rejects(Map.of("iccid", "invalid"));
@@ -70,6 +86,6 @@ public final class SimProfileChecks {
         storage.remove("protect_location");
         storage.put("language", "en-US");
         check(Profile.read(prefs).applies());
-        System.out.println("PASS: SIM validation and persistence, legacy location ignored");
+        System.out.println("PASS: SIM validation, preset conflicts, persistence, and legacy location ignored");
     }
 }

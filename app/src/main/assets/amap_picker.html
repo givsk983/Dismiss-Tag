@@ -20,10 +20,12 @@
     const statusLine = document.querySelector('#status');
     let selection = null;
 
-    function startPicker(url) {
+    function startPicker(url, centeredOnRealLocation) {
       picker.addEventListener('load', () => {
         picker.contentWindow.postMessage('hello', origin);
-        if (!selection) statusLine.textContent = '选择地点后点「使用此坐标」。白屏时可检查 Key 设置或重试。';
+        if (!selection) statusLine.textContent = centeredOnRealLocation
+          ? '已定位到真实位置，可使用此坐标或重新选点。'
+          : '选择地点后点「使用此坐标」。白屏时可检查 Key 设置或重试。';
       });
       picker.src = url;
       return true;
