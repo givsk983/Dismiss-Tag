@@ -318,7 +318,8 @@ public final class SystemLocationActivity extends Activity {
         key.setText(locationState.getString(SystemLocationService.CELL_KEY, ""));
         add(form, key, 0);
         AlertDialog settings = new AlertDialog.Builder(this).setTitle("OpenCellID 基站匹配")
-                .setMessage("启用同步后，开始或更新定位会把选定坐标附近的范围发送给 OpenCellID。"
+                .setMessage("请粘贴账户后台 API Access Tokens 中显示的完整 Token，包含 pk. 前缀。\n"
+                        + "启用同步后，开始或更新定位会把选定坐标附近的范围发送给 OpenCellID。"
                         + "Key 保存在本机，仅提交给 OpenCellID。清空 Key 并保存即可移除。")
                 .setView(form).setNegativeButton("取消", null)
                 .setNeutralButton("获取 Key", (dialog, which) ->
@@ -327,8 +328,8 @@ public final class SystemLocationActivity extends Activity {
         settings.show();
         settings.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String value = value(key);
-            if (!value.isEmpty() && !value.matches("[A-Za-z0-9_-]{1,128}")) {
-                key.setError("请输入有效的 OpenCellID Key。");
+            if (!value.isEmpty() && (value.length() > 128 || !value.matches("(?:pk\\.)?[A-Za-z0-9_-]+"))) {
+                key.setError("请从 OpenCellID 账户后台复制完整的 Token。");
                 return;
             }
             locationState.edit().putString(SystemLocationService.CELL_KEY, value).apply();
