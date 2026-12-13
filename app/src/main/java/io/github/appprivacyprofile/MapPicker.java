@@ -5,9 +5,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
+import android.graphics.Typeface;
 import android.location.Location;
 import android.location.LocationManager;
 import android.net.Uri;
@@ -86,39 +84,64 @@ final class MapPicker {
             zoom = 11;
         }
 
-        LinearLayout content = new LinearLayout(activity);
-        content.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout tabs = row(content);
-        osmTab = action(tabs, "OpenStreetMap", () -> {
+        LinearLayout content = ZwdUi.column(activity);
+        content.setPadding(dp(12), dp(8), dp(12), dp(4));
+        content.setClipChildren(false);
+        content.setClipToPadding(false);
+
+        // Source switch bar using SealChipDrawable
+        LinearLayout tabs = ZwdUi.row(activity);
+        tabs.setClipChildren(false);
+        tabs.setClipToPadding(false);
+        content.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
+        osmTab = segmentTab(tabs, "OpenStreetMap", () -> {
             if (amap) readPositionThen(() -> load(false));
-        });
-        amapTab = action(tabs, "高德地图", this::selectAmap);
+        }, 0);
+        amapTab = segmentTab(tabs, "高德地图", this::selectAmap, 8);
+
         map = new WebView(activity);
         int height = (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.46f);
         FrameLayout viewport = new FrameLayout(activity);
+        viewport.setBackground(ZwdDrawables.tornFolio(
+                        activity, ZwdDrawables.TornFolioDrawable.Style.CHARRED_PLAQUE,
+                        R.color.charred_wood, R.color.outline)
+                .seed(0x9701L)
+                .stitches(true)
+                .crackLevel(0.48f)
+                .shadowOffset(3.5f, 4.5f));
+        viewport.setPadding(dp(11), dp(11), dp(14), dp(15));
         viewport.addView(map, new FrameLayout.LayoutParams(-1, -1));
+
         realLocationButton = new Button(activity);
         realLocationButton.setAllCaps(false);
-        realLocationButton.setText("回到真实位置");
-        realLocationButton.setTextSize(13);
-        realLocationButton.setTextColor(activity.getColor(R.color.accent));
-        realLocationButton.setMinHeight(dp(48));
-        realLocationButton.setPadding(dp(12), 0, dp(12), 0);
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(activity.getColor(R.color.surface));
-        background.setCornerRadius(dp(8));
-        background.setStroke(dp(1), activity.getColor(R.color.outline));
-        realLocationButton.setBackground(new RippleDrawable(ColorStateList.valueOf(activity.getColor(R.color.selected)),
-                background, null));
+        realLocationButton.setStateListAnimator(null);
+        realLocationButton.setText("◎ 回到真实位置");
+        realLocationButton.setTextSize(12.5f);
+        realLocationButton.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        realLocationButton.setTextColor(activity.getColor(R.color.blood_fresh));
+        realLocationButton.setMinHeight(dp(42));
+        realLocationButton.setMinimumHeight(dp(42));
+        realLocationButton.setBackground(ZwdDrawables.brushButton(activity,
+                ZwdDrawables.BrushButtonDrawable.Variant.SECONDARY,
+                R.color.charred_wood, R.color.blood_fresh, R.color.outline, 0x9711L));
+        realLocationButton.setPadding(dp(14), 0, dp(14), dp(2));
         realLocationButton.setOnClickListener(view -> requestRealLocation());
+        ZwdUi.attachRitualPress(realLocationButton);
         viewport.addView(realLocationButton, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
-        content.addView(viewport, new LinearLayout.LayoutParams(-1, height));
-        LinearLayout actions = row(content);
-        action(actions, "城市预设", this::chooseCity);
-        action(actions, "重试底图", this::retry);
-        amapSettings = action(actions, "高德设置", this::showAmapSettings);
 
-        dialog = new AlertDialog.Builder(activity).setTitle("在地图上选点").setView(content)
+        LinearLayout.LayoutParams vpParams = new LinearLayout.LayoutParams(-1, height);
+        vpParams.topMargin = dp(8);
+        content.addView(viewport, vpParams);
+
+        LinearLayout actions = ZwdUi.row(activity);
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-1, -2);
+        actionsParams.topMargin = dp(8);
+        content.addView(actions, actionsParams);
+        pillAction(actions, "城市预设", this::chooseCity, 0);
+        pillAction(actions, "重试底图", this::retry, 6);
+        amapSettings = pillAction(actions, "高德设置", this::showAmapSettings, 6);
+
+        dialog = ZwdUi.dialogBuilder(activity, "选定坐标", null).setView(content)
                 .setNegativeButton("取消", null).setPositiveButton("使用此坐标", null).create();
         dialog.setOnDismissListener(view -> {
             main.removeCallbacks(waitForRestore);
@@ -128,6 +151,7 @@ final class MapPicker {
             activity.onMapPickerDismissed(this);
         });
         dialog.show();
+        ZwdUi.styleDialog(activity, dialog);
         confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         confirm.setOnClickListener(view -> map.evaluateJavascript("getSelection()", result -> {
             if (!dialog.isShowing()) return;
@@ -140,7 +164,8 @@ final class MapPicker {
         map.getSettings().setUserAgentString("DismissTag/" + BuildConfig.VERSION_NAME
                 + " (https://github.com/givsk983/Dismiss-Tag)");
         map.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
                 if (request.isForMainFrame() && request.hasGesture()
                         && ("https://www.openstreetmap.org/copyright".equals(url.toString())
@@ -151,7 +176,8 @@ final class MapPicker {
                         || !"m.amap.com".equals(url.getHost());
             }
 
-            @Override public void onPageFinished(WebView view, String url) {
+            @Override
+            public void onPageFinished(WebView view, String url) {
                 if (!dialog.isShowing() || !url.equals(pageUrl)) return;
                 String current = pageUrl;
                 view.evaluateJavascript(initializer, result -> {
@@ -194,10 +220,12 @@ final class MapPicker {
             confirm.setEnabled(false);
             osmTab.setEnabled(amap);
             amapTab.setEnabled(!amap);
+            ZwdUi.styleChip(osmTab, activity, !amap);
+            ZwdUi.styleChip(amapTab, activity, amap);
             amapSettings.setVisibility(amap ? View.VISIBLE : View.GONE);
             FrameLayout.LayoutParams buttonLayout = (FrameLayout.LayoutParams) realLocationButton.getLayoutParams();
-            buttonLayout.setMarginEnd(dp(8));
-            buttonLayout.bottomMargin = dp(amap ? 64 : 56);
+            buttonLayout.setMarginEnd(dp(6));
+            buttonLayout.bottomMargin = dp(amap ? 58 : 50);
             realLocationButton.setLayoutParams(buttonLayout);
             preferences.edit().putBoolean(AMAP_SELECTED, amap).apply();
             pageUrl = BASE_URL + (amap ? "amap" : "street") + "/" + (++pageGeneration);
@@ -273,8 +301,8 @@ final class MapPicker {
             findRealLocation();
             return;
         }
-        AlertDialog restore = new AlertDialog.Builder(activity).setTitle("停止虚拟定位？")
-                .setMessage("停止虚拟定位后，将地图移到设备的真实位置。")
+        AlertDialog restore = ZwdUi.dialogBuilder(activity, "停止虚拟定位？",
+                        "停止虚拟定位后，将地图移到设备的真实位置。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("停止并定位", (view, which) -> stopVirtualLocation())
                 .create();
@@ -282,6 +310,7 @@ final class MapPicker {
             if (restoreDeadline == 0) realLocationButton.setEnabled(true);
         });
         restore.show();
+        ZwdUi.styleDialog(activity, restore);
     }
 
     private void stopVirtualLocation() {
@@ -337,7 +366,7 @@ final class MapPicker {
     }
 
     private void restoreLocationButton() {
-        realLocationButton.setText("回到真实位置");
+        realLocationButton.setText("◎ 回到真实位置");
         realLocationButton.setEnabled(true);
     }
 
@@ -351,19 +380,21 @@ final class MapPicker {
     }
 
     private void showAmapSettings() {
-        LinearLayout fields = new LinearLayout(activity);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        int padding = Math.round(activity.getResources().getDisplayMetrics().density * 24);
-        fields.setPadding(padding, 0, padding, 0);
-        EditText key = field(fields, "Web 端（JS API）Key", preferences.getString(KEY, ""));
-        EditText code = field(fields, "安全密钥（jscode）", preferences.getString(SECURITY_CODE, ""));
-        action(row(fields), "打开高德开放平台", () -> open(AMAP_CONSOLE));
-        AlertDialog settings = new AlertDialog.Builder(activity).setTitle("高德地图")
-                .setMessage("在应用内使用高德选址需要 Web 端 Key 和安全密钥。也可以打开官方坐标拾取器，复制坐标后回来粘贴。")
+        LinearLayout fields = ZwdUi.column(activity);
+        fields.setPadding(dp(20), dp(8), dp(20), dp(4));
+        EditText key = field(fields, "Web 端（JS API）Key", preferences.getString(KEY, ""), 0);
+        EditText code = field(fields, "安全密钥（jscode）", preferences.getString(SECURITY_CODE, ""), 8);
+        Button consoleBtn = ZwdUi.button(activity, "打开高德开放平台", () -> open(AMAP_CONSOLE));
+        ZwdUi.styleSecondary(consoleBtn, activity);
+        ZwdUi.add(fields, consoleBtn, 10);
+
+        AlertDialog settings = ZwdUi.dialogBuilder(activity, "高德地图",
+                        "在应用内使用高德选址需要 Web 端 Key 和安全密钥。也可以打开官方坐标拾取器，复制坐标后回来粘贴。")
                 .setView(fields).setNegativeButton("取消", null)
                 .setNeutralButton("打开拾取器", (view, which) -> showAmapImport())
                 .setPositiveButton("保存并打开", null).create();
         settings.show();
+        ZwdUi.styleDialog(activity, settings);
         settings.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String token = key.getText().toString().trim();
             String secret = code.getText().toString().trim();
@@ -378,14 +409,16 @@ final class MapPicker {
     }
 
     private void showAmapImport() {
-        EditText coordinates = new EditText(activity);
-        coordinates.setSingleLine(true);
-        coordinates.setHint("例如 116.404000,39.915000");
+        LinearLayout box = ZwdUi.column(activity);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        EditText coordinates = field(box, "例如 116.404000,39.915000", "", 0);
         coordinates.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        AlertDialog importer = new AlertDialog.Builder(activity).setTitle("粘贴高德坐标")
-                .setMessage("复制拾取器显示的「经度,纬度」。高德未认证账号的坐标可能仅有两位小数。")
-                .setView(coordinates).setNegativeButton("取消", null).setPositiveButton("使用此坐标", null).create();
+
+        AlertDialog importer = ZwdUi.dialogBuilder(activity, "粘贴高德坐标",
+                        "复制拾取器显示的「经度,纬度」。高德未认证账号的坐标可能仅有两位小数。")
+                .setView(box).setNegativeButton("取消", null).setPositiveButton("使用此坐标", null).create();
         importer.show();
+        ZwdUi.styleDialog(activity, importer);
         importer.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
                 setAmapPoint(coordinates.getText().toString());
@@ -404,11 +437,12 @@ final class MapPicker {
         CityPreset[] cities = CityPreset.values();
         String[] names = new String[cities.length];
         for (int i = 0; i < cities.length; i++) names[i] = cities[i].label;
-        new AlertDialog.Builder(activity).setTitle("使用城市预设").setItems(names, (view, selected) -> {
-            latitude = cities[selected].latitude;
-            longitude = cities[selected].longitude;
-            finish();
-        }).setNegativeButton("取消", null).show();
+        ZwdUi.styleDialog(activity, ZwdUi.dialogBuilder(activity, "使用城市预设", null)
+                .setItems(names, (view, selected) -> {
+                    latitude = cities[selected].latitude;
+                    longitude = cities[selected].longitude;
+                    finish();
+                }).setNegativeButton("取消", null).show());
     }
 
     private void retry() {
@@ -434,31 +468,47 @@ final class MapPicker {
     }
 
     private int dp(int value) {
-        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+        return ZwdDrawables.dp(activity, value);
     }
 
-    private LinearLayout row(LinearLayout content) {
-        LinearLayout row = new LinearLayout(activity);
-        content.addView(row);
-        return row;
-    }
-
-    private Button action(LinearLayout row, String text, Runnable event) {
-        Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
-        button.setText(text);
-        button.setAllCaps(false);
-        button.setOnClickListener(view -> event.run());
-        row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+    private Button segmentTab(LinearLayout row, String text, Runnable event, int startMarginDp) {
+        Button button = ZwdUi.button(activity, text, event);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMarginStart(dp(startMarginDp));
+        row.addView(button, lp);
         return button;
     }
 
-    private EditText field(LinearLayout content, String hint, String value) {
+    private Button pillAction(LinearLayout row, String text, Runnable event, int startMarginDp) {
+        Button button = ZwdUi.button(activity, text, event);
+        button.setMinHeight(dp(40));
+        button.setMinimumHeight(dp(40));
+        button.setTextSize(12.5f);
+        ZwdUi.styleBrushButton(button, activity, ZwdDrawables.BrushButtonDrawable.Variant.SECONDARY,
+                R.color.field, R.color.blood_fresh, R.color.outline);
+        button.setPadding(dp(10), dp(4), dp(10), dp(6));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMarginStart(dp(startMarginDp));
+        row.addView(button, params);
+        return button;
+    }
+
+    private EditText field(LinearLayout content, String hint, String value, int topMarginDp) {
         EditText field = new EditText(activity);
         field.setSingleLine(true);
         field.setHint(hint);
+        field.setTextSize(14);
+        field.setTextColor(activity.getColor(R.color.text_main));
+        field.setHintTextColor(activity.getColor(R.color.text_muted));
+        field.setMinHeight(dp(48));
+        field.setPadding(dp(14), dp(8), dp(14), dp(10));
+        long seed = hint == null ? 0x9731L : hint.hashCode();
+        field.setBackground(ZwdDrawables.inkTroughDrawable(activity, false, seed));
+        field.setOnFocusChangeListener((v, focused) ->
+                v.setBackground(ZwdDrawables.inkTroughDrawable(activity, focused, seed)));
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         field.setText(value);
-        content.addView(field);
+        ZwdUi.add(content, field, topMarginDp);
         return field;
     }
 

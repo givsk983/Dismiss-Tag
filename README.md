@@ -55,7 +55,7 @@ DismissTag 是一个 Android LSPosed 模块。按应用独立设置语言与地�
 
 开启「伪装 SIM 与运营商」后，可展开详细身份，分别填写运营商名称（SPN）、MCC/MNC、两位 ISO 国家码、IMSI、ICCID、手机号（MSISDN）、GID1 与 GID2。运营商字段留空沿用地区预设，身份字段留空保持隐藏；IMSI 前缀必须匹配运营商代码。相关 TelephonyManager、SubscriptionInfo、部分 UICC 接口及运营商系统属性使用同一份配置。双卡使用相同的伪装值，保留实际卡槽、连接与权限状态；不改变实体 SIM，也不绕过系统的号码读取权限。eSIM EID 继续隐藏。
 
-界面采用坐忘道意象：墨绿底色、旧纸卡面、朱砂强调、红中麻将牌与法帖分节，支持浅色和深色模式。
+界面采用坐忘道中式民俗暗黑意象：墨渊底色、手撕纸钱与焦木灵牌、血墨狂草与残破红中骨面，支持「癫 / 敛」血墨强度切换。
 
 SIM 配置回归检查可运行 `powershell -ExecutionPolicy Bypass -File tests/run-sim-checks.ps1`，使用本机 JDK 和 Android SDK，无需连接手机。
 

@@ -5,33 +5,108 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://tile.openstreetmap.org https://tile-a.openstreetmap.fr; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <style>
+  :root {
+    --paper: #120E10EE;
+    --ink: #E6DCCB;
+    --outline: #4B1D1F;
+    --accent: #C4141A;
+    --cyan: #336B63;
+    --sea: #060407;
+    --land: #171115;
+    --city: #C4141A;
+    --halo: #050305;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px system-ui, sans-serif; color: #292520; }
-  #map { position: fixed; inset: 0; background: #c4d8df; overflow: hidden; touch-action: none; }
+  body { margin: 0; font: 14px system-ui, sans-serif; color: var(--ink); background: var(--sea); }
+  #map { position: fixed; inset: 0; background: var(--sea); overflow: hidden; touch-action: none; }
+  #map::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    box-shadow: inset 0 0 56px rgba(4, 1, 2, 0.85), inset 0 0 24px rgba(140, 14, 20, 0.45);
+  }
   #offline { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #tiles, #tiles img { position: absolute; pointer-events: none; user-select: none; }
-  #tiles { inset: 0; }
+  #tiles {
+    inset: 0;
+    filter: invert(0.92) hue-rotate(180deg) brightness(0.84) contrast(1.16) saturate(0.36) sepia(0.22);
+  }
   #tiles img { width: 256px; height: 256px; visibility: hidden; }
   #tiles img.loaded { visibility: visible; }
-  #marker { position: absolute; left: 50%; top: 50%; width: 17px; height: 17px; border-radius: 50%;
-            transform: translate(-50%,-50%); background: #962e25; border: 3px solid white;
-            box-shadow: 0 0 0 1px #53221c, 0 1px 4px #292520aa; pointer-events: none; }
-  #info { position: absolute; left: 8px; bottom: 29px; padding: 5px 9px; border-radius: 5px;
-          background: #fffdf5ee; pointer-events: none; }
-  #credit { position: absolute; right: 0; bottom: 0; max-width: 100%; padding: 3px 6px;
-            font-size: 10px; background: #fffdf5ee; color: #292520; text-decoration: underline; }
+  @keyframes markerPulse {
+    0%, 100% { box-shadow: 0 0 10px rgba(196, 20, 26, 0.45), -1px -1px 0 var(--cyan); }
+    50% { box-shadow: 0 0 20px rgba(220, 30, 37, 0.78), 1px 1px 0 var(--cyan); }
+  }
+  @keyframes bloodRipple {
+    0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.85; }
+    100% { transform: translate(-50%, -50%) scale(3.0); opacity: 0; }
+  }
+  #ripple {
+    position: absolute; left: 50%; top: 50%; width: 28px; height: 28px;
+    border-radius: 50%; border: 2px solid var(--accent);
+    background: rgba(181, 18, 24, 0.22);
+    transform: translate(-50%, -50%) scale(0.35); opacity: 0;
+    pointer-events: none;
+  }
+  #ripple.active { animation: bloodRipple 480ms ease-out forwards; }
+  #marker {
+    position: absolute; left: 50%; top: 50%; width: 28px; height: 28px;
+    border-radius: 50%; transform: translate(-50%, -50%) rotate(-12deg);
+    border: 2px dashed var(--accent);
+    background: radial-gradient(circle, rgba(196, 20, 26, 0.26) 0%, rgba(10, 4, 6, 0.55) 70%, transparent 100%);
+    animation: markerPulse 2.1s ease-in-out infinite;
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #marker { animation: none; }
+    #ripple.active { animation: none; opacity: 0; }
+  }
+  #marker::before, #marker::after {
+    content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  #marker::before {
+    width: 6px; height: 10px; border-radius: 50%;
+    background: #040203; border: 1.5px solid var(--accent);
+    box-shadow: 0 0 6px var(--accent);
+  }
+  #marker::after {
+    width: 44px; height: 1.5px;
+    background: linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 36px, var(--accent) 36px 44px);
+  }
+  #info {
+    position: absolute; left: 8px; bottom: 29px; padding: 5px 10px;
+    background: var(--paper); border: 1.5px solid var(--outline);
+    box-shadow: 2px 2px 0 #020102;
+    font: 12.5px ui-monospace, monospace; pointer-events: none;
+  }
+  #credit {
+    position: absolute; right: 0; bottom: 0; max-width: 100%; padding: 3px 7px;
+    font-size: 10px; background: var(--paper); color: var(--ink);
+    border-top: 1px solid var(--outline); border-left: 1px solid var(--outline);
+    text-decoration: underline;
+  }
   #map-status { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 65px); pointer-events: none; }
-  #notice { padding: 5px 9px; border-radius: 5px; background: #fffdf5ee; }
-  #overview { width: auto; height: 36px; margin-top: 4px; padding: 0 9px; font-size: 13px; pointer-events: auto; }
-  #zoom { position: absolute; right: 8px; top: 8px; display: grid; gap: 4px; }
-  button { width: 44px; height: 44px; border: 1px solid #c5b28f; border-radius: 6px; background: #fffdf5;
-           font-size: 23px; color: #292520; }
+  #notice {
+    padding: 5px 10px; background: var(--paper);
+    border: 1.5px solid var(--outline); box-shadow: 2px 2px 0 #020102;
+    font-size: 12.5px;
+  }
+  #overview {
+    width: auto; height: 36px; margin-top: 4px; padding: 0 10px; font-size: 12.5px;
+    color: var(--accent); pointer-events: auto;
+  }
+  #zoom { position: absolute; right: 8px; top: 8px; display: grid; gap: 6px; }
+  button {
+    width: 42px; height: 42px; border: 1.5px solid var(--outline);
+    background: var(--paper); box-shadow: 2px 2px 0 #020102;
+    font-size: 21px; color: var(--ink);
+  }
 </style>
 </head>
 <body>
 <div id="map" aria-label="选点地图">
   <canvas id="offline" aria-hidden="true"></canvas>
   <div id="tiles" aria-hidden="true"></div>
+  <div id="ripple" aria-hidden="true"></div>
   <div id="marker" aria-hidden="true"></div>
   <div id="info"></div>
   <div id="map-status">
@@ -52,6 +127,7 @@
   const info = document.querySelector('#info');
   const credit = document.querySelector('#credit');
   const canvas = document.querySelector('#offline');
+  const ripple = document.querySelector('#ripple');
   const paint = canvas.getContext('2d');
   const tileSize = 256;
   const rendered = new Map();
@@ -59,11 +135,29 @@
   const tileSources = ['https://tile.openstreetmap.org/', 'https://tile-a.openstreetmap.fr/hot/'];
   let zoom = 4, x = 0, y = 0, moved = false, original = [];
   let land = [], cities = [], source = 0, loadTimer;
-  let pinchDistance = 0, tapId = -1, tapStartX = 0, tapStartY = 0;
+  let pinchDistance = 0, tapId = -1, tapStartX = 0, tapStartY = 0, dragged = false;
   const maxLatitude = 85.05112878;
   const world = () => tileSize * 2 ** zoom;
   const wrap = (value, size) => ((value % size) + size) % size;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+  function palette() {
+    return {
+      sea: '#060407',
+      land: '#171115',
+      landStroke: '#6A1218',
+      city: '#C4141A',
+      cityHalo: 'rgba(196, 20, 26, 0.30)',
+      halo: '#050305'
+    };
+  }
+
+  function triggerRipple() {
+    if (!ripple) return;
+    ripple.classList.remove('active');
+    void ripple.offsetWidth;
+    ripple.classList.add('active');
+  }
 
   function project(longitude, latitude) {
     const radians = clamp(latitude, -maxLatitude, maxLatitude) * Math.PI / 180;
@@ -107,10 +201,11 @@
       canvas.width = Math.round(width * density);
       canvas.height = Math.round(height * density);
     }
+    const colors = palette();
     paint.setTransform(density, 0, 0, density, 0, 0);
-    paint.fillStyle = '#c4d8df';
+    paint.fillStyle = colors.sea;
     paint.fillRect(0, 0, width, height);
-    paint.fillStyle = '#e4dfc9';
+    paint.fillStyle = colors.land;
     const scale = world();
     for (const wrapOffset of [-scale, 0, scale]) {
       const origin = wrapOffset - left;
@@ -120,23 +215,31 @@
         paint.beginPath();
         paint.moveTo(ring.points[0][0] * scale + origin, ring.points[0][1] * scale - top);
         for (const point of ring.points) paint.lineTo(point[0] * scale + origin, point[1] * scale - top);
+        paint.closePath();
         paint.fill();
+        paint.lineWidth = 1;
+        paint.strokeStyle = colors.landStroke;
+        paint.stroke();
       }
-      paint.font = 'bold 12px system-ui, sans-serif';
+      paint.font = 'bold 12px serif';
       paint.lineWidth = 3;
-      paint.strokeStyle = '#fffdf5';
+      paint.strokeStyle = colors.halo;
       for (const [label, longitude, latitude] of cities) {
         const px = longitude * scale + origin;
         const py = latitude * scale - top;
         if (px < 0 || py < 0 || px > width || py > height) continue;
-        paint.fillStyle = '#4f392a';
+        paint.fillStyle = colors.cityHalo;
+        paint.beginPath();
+        paint.arc(px, py, 6, 0, 2 * Math.PI);
+        paint.fill();
+        paint.fillStyle = colors.city;
         paint.beginPath();
         paint.arc(px, py, 2.5, 0, 2 * Math.PI);
         paint.fill();
         paint.strokeText(label, px + 5, py - 4);
         paint.fillText(label, px + 5, py - 4);
       }
-      paint.fillStyle = '#e4dfc9';
+      paint.fillStyle = colors.land;
     }
   }
 
@@ -246,6 +349,7 @@
       tapId = event.pointerId;
       tapStartX = event.clientX;
       tapStartY = event.clientY;
+      dragged = false;
     } else {
       tapId = -1;
       pinchDistance = distance();
@@ -273,22 +377,29 @@
       x += (tapId === event.pointerId ? tapStartX : previous[0]) - event.clientX;
       y += (tapId === event.pointerId ? tapStartY : previous[1]) - event.clientY;
       tapId = -1;
+      dragged = true;
       moved = true;
       render();
     }
   });
   map.addEventListener('pointerup', event => {
     pointers.delete(event.pointerId);
-    if (event.pointerId !== tapId) return;
-    tapId = -1;
-    x += event.clientX - map.clientWidth / 2;
-    y += event.clientY - map.clientHeight / 2;
-    moved = true;
-    render();
+    if (event.pointerId === tapId) {
+      tapId = -1;
+      x += event.clientX - map.clientWidth / 2;
+      y += event.clientY - map.clientHeight / 2;
+      moved = true;
+      render();
+      triggerRipple();
+    } else if (dragged && pointers.size === 0) {
+      dragged = false;
+      triggerRipple();
+    }
   });
   map.addEventListener('pointercancel', event => {
     pointers.delete(event.pointerId);
     tapId = -1;
+    dragged = false;
   });
   window.addEventListener('resize', render);
 </script>

@@ -5,10 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://m.amap.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <style>
-  body { height: 100vh; margin: 0; display: flex; flex-direction: column; background: #ece8dc;
-         color: #292520; font: 14px system-ui, sans-serif; }
+  :root {
+    --page: #060407;
+    --paper: #120E10;
+    --ink: #E6DCCB;
+    --outline: #3B2A29;
+    --accent: #B51218;
+  }
+  body {
+    height: 100vh; margin: 0; display: flex; flex-direction: column;
+    background: var(--page); color: var(--ink); font: 13.5px system-ui, sans-serif;
+  }
   iframe { flex: 1; display: block; width: 100%; border: 0; }
-  #status { padding: 7px 10px; background: #fffdf5; }
+  #status {
+    padding: 8px 12px; background: var(--paper);
+    border-top: 2px solid var(--accent);
+  }
 </style>
 </head>
 <body>

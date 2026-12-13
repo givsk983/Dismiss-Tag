@@ -1,40 +1,43 @@
 package io.github.appprivacyprofile;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.Drawable;
 import android.icu.text.TimeZoneNames;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
-import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.format.Formatter;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.LinearInterpolator;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
-import android.widget.SearchView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
@@ -59,60 +62,99 @@ import java.util.stream.Collectors;
 public final class ProfileActivity extends Activity {
     private static final String FRAMEWORK_HELP =
             "请在支持 Modern API 101 或更新版本的 LSPosed 管理器启用模块，勾选目标应用，再重新打开此配置页。";
-    private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
-    private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
+    private static final int MATCH = ZwdUi.MATCH;
+    private static final int WRAP = ZwdUi.WRAP;
+
+    private static final int FILTER_ALL = 0;
+    private static final int FILTER_ENABLED = 1;
+    private static final int FILTER_DISABLED = 2;
+    private static final int FILTER_UNSCOPED = 3;
 
     private ScrollView scroll;
+    private ZwdUi.TopBar topBar;
+    private ZwdStageHeader stageHeader;
+    private ZwdDrawables.StageBackdropDrawable pageBackdrop;
+    private ZwdHorrorOverlay horrorOverlay;
+    private ZwdDrawables.TornDockDrawable footerBg;
+    private ValueAnimator footerBleedAnim;
     private LinearLayout picker;
     private LinearLayout editor;
     private LinearLayout footer;
     private LinearLayout carrierGroup;
-    private Button chooseApp;
-    private Button configuredEntry;
+
+    // Home folk-horror ritual widgets
+    private TextView frameworkTape;
+    private LinearLayout chooseAppTile;
+    private ZwdDrawables.TornFolioDrawable chooseAppPlate;
+    private TextView chooseAppTag;
+    private TextView chooseAppTitle;
+    private TextView chooseAppSub;
+    private TextView chooseAppArrow;
+    private ZwdDrawables.TornFolioDrawable configuredTilePlate;
+    private TextView configuredCountView;
+    private ConfiguredIconsRow configuredIconsPreview;
+    private int lastConfiguredCount;
+    private ZwdDrawables.TornFolioDrawable locationTilePlate;
+    private TextView locationTileBadge;
+    private LinearLayout homeLocationHud;
+    private TextView homeLocationStatus;
+    private Button homeLocationStop;
+    private TextView appListStatus;
+    private TemplateRopeStrip templateStrip;
+    private TextView templateCountBadge;
+    private Button createTemplate;
+
+    // Configured apps list page
     private LinearLayout configuredPage;
     private ListView configuredApps;
     private ArrayAdapter<AppCatalog.Entry> configuredAdapter;
     private TextView configuredEmpty;
+    private ZwdUi.SearchBoxHolder configuredSearch;
+    private final List<Button> configuredFilterChips = new ArrayList<>();
+    private int configuredFilter = FILTER_ALL;
+    private String configuredQuery = "";
     private boolean showingConfigured;
     private int configuredPosition = -1;
     private int configuredOffset;
-    private LinearLayout templateList;
-    private Button createTemplate;
-    private Button backToApps;
+
+    // Update & project footer
+    private Button updateButton;
+    private Button updateDetails;
+    private TextView updateStatus;
+    private ReleaseUpdater.Update availableUpdate;
+
+    // Location observer
+    private SharedPreferences locationState;
+    private final SharedPreferences.OnSharedPreferenceChangeListener locationObserver =
+            (preferences, key) -> renderHomeLocation();
+
+    // Editor controls
+    private ZwdDismissTagCard maskPreview;
+    private LinearLayout templateNameField;
+    private LinearLayout templateActionsRow;
+    private EditText templateName;
+    private Button templateApps;
+    private Button deleteTemplate;
+    private LinearLayout linkedTemplateBanner;
+    private TextView linkedTemplateHint;
+    private Button linkedTemplate;
     private Button regionPicker;
     private OnBackInvokedCallback pageBack;
     private boolean pageBackRegistered;
     private Button saveButton;
     private Button appInfo;
-    private Button updateButton;
-    private Button updateDetails;
-    private TextView updateStatus;
-    private ReleaseUpdater.Update availableUpdate;
-    private TextView homeLocationStatus;
-    private Button homeLocationStop;
-    private SharedPreferences locationState;
-    private final SharedPreferences.OnSharedPreferenceChangeListener locationObserver =
-            (preferences, key) -> renderHomeLocation();
-    private TextView targetName;
-    private TextView targetPackage;
-    private TextView targetScope;
-    private LinearLayout templateNameField;
-    private EditText templateName;
-    private Button templateApps;
-    private Button deleteTemplate;
-    private Button linkedTemplate;
+    private ZwdSlashStampView saveSeal;
     private TextView status;
-    private TextView frameworkStatus;
-    private TextView appListStatus;
-    private Switch enabled;
-    private Switch maskSim;
-    private Switch maskFingerprint;
-    private Switch maskUsage;
-    private Switch protectLocation;
+    private ZwdSwitchRow enabled;
+    private ZwdSwitchRow maskSim;
+    private ZwdSwitchRow maskFingerprint;
+    private ZwdSwitchRow maskUsage;
+    private ZwdSwitchRow protectLocation;
     private final Map<String, EditText> simFields = new java.util.LinkedHashMap<>();
     private ChoiceField carrier;
     private ChoiceField language;
     private ChoiceField timeZone;
+
     private String loadedPackage;
     private String templateId;
     private boolean templatePersisted;
@@ -139,33 +181,57 @@ public final class ProfileActivity extends Activity {
         super.onCreate(state);
         locationState = SystemLocationService.state(this);
 
-        LinearLayout page = column();
-        page.setBackgroundColor(getColor(R.color.page));
-        backToApps = button("‹  返回首页", this::navigateBack);
-        styleButton(backToApps, R.color.field, R.color.accent, R.color.outline, 12);
-        backToApps.setVisibility(View.GONE);
-        LinearLayout.LayoutParams backLayout = new LinearLayout.LayoutParams(WRAP, WRAP);
-        backLayout.setMarginStart(dp(18));
-        backLayout.topMargin = dp(6);
-        page.addView(backToApps, backLayout);
+        FrameLayout rootStack = new FrameLayout(this);
+        LinearLayout page = ZwdUi.column(this);
+        pageBackdrop = ZwdDrawables.stageBackdrop(this, "妄");
+        page.setBackground(pageBackdrop);
+        rootStack.addView(page, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        horrorOverlay = new ZwdHorrorOverlay(this);
+        rootStack.addView(horrorOverlay, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        topBar = ZwdUi.topBar(this, "‹ 戏台", "", this::navigateBack);
+        topBar.root.setVisibility(View.GONE);
+        page.addView(topBar.root, new LinearLayout.LayoutParams(MATCH, WRAP));
+
         if (Build.VERSION.SDK_INT >= 33) {
             pageBack = this::navigateBack;
         }
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
+        scroll.setClipChildren(false);
         page.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
-        LinearLayout content = column();
-        content.setPadding(dp(18), dp(10), dp(18), dp(18));
+
+        LinearLayout content = ZwdUi.column(this);
+        content.setPadding(0, 0, 0, dp(24));
+        content.setClipChildren(false);
+        content.setClipToPadding(false);
         content.setFocusableInTouchMode(true);
         scroll.addView(content, new ScrollView.LayoutParams(MATCH, WRAP));
-        setContentView(page);
+        setContentView(rootStack);
 
-        picker = column();
-        add(content, picker, 0);
-        buildHero(picker);
-        buildSelector(picker);
-        buildProjectLinks(picker);
+        picker = ZwdUi.column(this);
+        picker.setClipChildren(false);
+        picker.setClipToPadding(false);
+        ZwdUi.add(content, picker, 0);
+
+        buildStageHeader(picker);
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            int y = editing ? 0 : scrollY;
+            stageHeader.setScrollOffset(y);
+            pageBackdrop.setScrollTension(Math.min(1f, Math.max(0f, y / ZwdDrawables.dpF(this, 360f))));
+        });
+        LinearLayout homeBody = ZwdUi.column(this);
+        homeBody.setPadding(dp(14), dp(8), dp(14), dp(6));
+        homeBody.setClipChildren(false);
+        homeBody.setClipToPadding(false);
+        ZwdUi.add(picker, homeBody, 0);
+
+        buildHomeDeck(homeBody);
+        buildTemplateGallery(homeBody);
+        buildProjectLinks(homeBody);
+
         buildEditor(content);
         buildConfiguredPage(page);
         buildFooter(page);
@@ -174,6 +240,10 @@ public final class ProfileActivity extends Activity {
             showingConfigured = state.getBoolean("showing_configured");
             configuredPosition = state.getInt("configured_position", -1);
             configuredOffset = state.getInt("configured_offset");
+            configuredFilter = state.getInt("configured_filter", FILTER_ALL);
+            configuredQuery = state.getString("configured_query", "");
+            configuredSearch.setQuery(configuredQuery);
+            updateConfiguredFilterChips();
         }
         if (state != null && (state.getString("target") != null || state.getString("template") != null)) {
             loadedPackage = state.getString("target");
@@ -188,12 +258,17 @@ public final class ProfileActivity extends Activity {
                     state.getString("country", ""), state.getString("language", ""),
                     state.getString("zone", ""), state.getBoolean("fingerprint"), state.getBoolean("usage"),
                     state.getBoolean("protect_location"));
-            for (String key : SimProfile.KEYS) simFields.get(key).setText(state.getString("sim_" + key, ""));
+            populating = true;
+            for (String key : SimProfile.KEYS) {
+                simFields.get(key).setText(state.getString("sim_" + key, ""));
+            }
+            populating = false;
             dirty = state.getBoolean("dirty");
             saved = state.getBoolean("saved");
             showTarget();
             setEditing(state.getBoolean("editing", true));
             showStatus(state.getString("status", ""), state.getBoolean("warning"));
+            updateMaskPreview(false);
             scroll.post(() -> scroll.scrollTo(0, state.getInt("scroll")));
             batchTemplateId = state.getString("batch_template");
             ArrayList<String> selection = state.getStringArrayList("batch_selection");
@@ -201,6 +276,7 @@ public final class ProfileActivity extends Activity {
             batchQuery = state.getString("batch_query", "");
         }
         renderScreen();
+        updateGlobalBloodAtmosphere();
     }
 
     @Override
@@ -210,6 +286,9 @@ public final class ProfileActivity extends Activity {
         profileApplication().updater.setObserver(this::renderUpdate);
         locationState.registerOnSharedPreferenceChangeListener(locationObserver);
         renderHomeLocation();
+        if (editing && dirty) {
+            updateFooterBleed(true);
+        }
     }
 
     @Override
@@ -217,7 +296,14 @@ public final class ProfileActivity extends Activity {
         profileApplication().setObserver(null);
         profileApplication().updater.setObserver(null);
         locationState.unregisterOnSharedPreferenceChangeListener(locationObserver);
+        stopFooterBleedAnim();
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopFooterBleedAnim();
+        super.onDestroy();
     }
 
     @Override
@@ -239,143 +325,455 @@ public final class ProfileActivity extends Activity {
         else super.onBackPressed();
     }
 
-    private void buildHero(LinearLayout content) {
-        LinearLayout hero = column();
-        hero.setBackgroundResource(R.drawable.bg_hero);
-        hero.setPadding(dp(18), dp(12), dp(18), dp(20));
-        add(content, hero, 0);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = text("坐 忘 道  ·  身 份 法 帖", 13, R.color.hero_badge, true);
-        row.addView(brand, new LinearLayout.LayoutParams(0, WRAP, 1));
-        Button help = button("设置帮助", () -> new AlertDialog.Builder(this)
-                .setTitle("如何让配置生效")
-                .setMessage("1. " + FRAMEWORK_HELP
-                        + "\n\n2. 选择目标应用，启用配置并保存。"
-                        + "\n\n3. 在系统应用信息中强行停止目标应用，再重新打开。")
+    private void showInfoDialog(String title, String detail) {
+        ZwdUi.styleDialog(this, ZwdUi.dialogBuilder(this, title, detail)
                 .setPositiveButton("知道了", null)
                 .show());
-        styleButton(help, R.color.hero_top, R.color.hero_badge, R.color.hero_rule, 8);
-        row.addView(help, new LinearLayout.LayoutParams(WRAP, WRAP));
-        add(hero, row, 0);
-
-        LinearLayout identity = new LinearLayout(this);
-        identity.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView tile = new ImageView(this);
-        tile.setImageResource(R.drawable.ic_privacy);
-        tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        identity.addView(tile, new LinearLayout.LayoutParams(dp(70), dp(70)));
-        LinearLayout copy = column();
-        LinearLayout.LayoutParams copyLayout = new LinearLayout.LayoutParams(0, WRAP, 1);
-        copyLayout.setMarginStart(dp(14));
-        identity.addView(copy, copyLayout);
-        TextView title = heading(getString(R.string.app_name), 30, R.color.hero_text);
-        title.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        add(copy, title, 0);
-        add(copy, text("以假修真 · 随应用易形换面", 14, R.color.hero_muted, false), 5);
-        add(hero, identity, 12);
-        TextView motto = text("真亦假时假亦真", 19, R.color.hero_text, true);
-        motto.setTypeface(Typeface.create("serif", Typeface.NORMAL));
-        motto.setLetterSpacing(0.18f);
-        add(hero, motto, 18);
-        TextView tiles = text("红 中  /  白 板  /  发 财", 12, R.color.hero_badge, true);
-        tiles.setLetterSpacing(0.12f);
-        add(hero, tiles, 6);
     }
 
-    private void buildSelector(LinearLayout content) {
-        LinearLayout systemLocation = card(content, 14);
-        add(systemLocation, heading("系统虚拟定位", 18, R.color.text_main), 0);
-        Button openSystemLocation = button("系统定位与基站 · Root",
-                () -> startActivity(new Intent(this, SystemLocationActivity.class)));
-        styleButton(openSystemLocation, R.color.field, R.color.accent, R.color.outline, 12);
-        add(systemLocation, openSystemLocation, 8);
-        homeLocationStatus = text("", 13, R.color.text_muted, false);
-        homeLocationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(systemLocation, homeLocationStatus, 8);
-        homeLocationStop = button("停止定位", this::stopHomeLocation);
-        styleButton(homeLocationStop, R.color.field, R.color.accent, R.color.outline, 12);
-        add(systemLocation, homeLocationStop, 6);
-        renderHomeLocation();
+    private void buildStageHeader(LinearLayout parent) {
+        stageHeader = new ZwdStageHeader(this,
+                () -> showInfoDialog("LSPosed 框架状态",
+                        profileApplication().connection() + "\n\n" + FRAMEWORK_HELP),
+                () -> showInfoDialog("如何让配置生效",
+                        "1. " + FRAMEWORK_HELP
+                                + "\n\n2. 在「择人易形」选定目标应用，开启伪装并保存。"
+                                + "\n\n3. 点击底部「应用信息」强行停止目标应用，再重新打开。"),
+                this::recreate);
+        stageHeader.setOnTraumaTrigger(() -> {
+            if (horrorOverlay != null) horrorOverlay.triggerTraumaFlash(false);
+        });
+        ZwdUi.add(parent, stageHeader, 0);
+    }
 
-        LinearLayout selector = card(content, 14);
-        add(selector, heading("入局 · 选择应用", 18, R.color.text_main), 0);
-        frameworkStatus = text("", 13, R.color.text_muted, false);
-        frameworkStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(selector, frameworkStatus, 5);
-        chooseApp = button("从已安装应用选择", this::chooseInstalledApp);
-        chooseApp.setEnabled(false);
-        styleButton(chooseApp, R.color.accent, R.color.on_accent, 0, 12);
-        add(selector, chooseApp, 10);
-        appListStatus = text("", 13, R.color.text_muted, false);
+    private void buildHomeDeck(LinearLayout homeBody) {
+        // Conditional exorcism omen banner (hidden when connected)
+        frameworkTape = ZwdUi.text(this, "", 12.5f, R.color.danger, true);
+        frameworkTape.setBackground(ZwdDrawables.omenBannerDrawable(this, true, 0x1101L));
+        frameworkTape.setPadding(dp(26), dp(9), dp(14), dp(9));
+        frameworkTape.setClickable(true);
+        frameworkTape.setFocusable(true);
+        frameworkTape.setOnClickListener(v -> showInfoDialog("等待连接 LSPosed", FRAMEWORK_HELP));
+        frameworkTape.setVisibility(View.GONE);
+        ZwdUi.add(homeBody, frameworkTape, 0);
+
+        appListStatus = ZwdUi.text(this, "", 12.5f, R.color.danger, true);
+        appListStatus.setBackground(ZwdDrawables.omenBannerDrawable(this, true, 0x1102L));
+        appListStatus.setPadding(dp(26), dp(9), dp(14), dp(9));
         appListStatus.setVisibility(View.GONE);
-        add(selector, appListStatus, 6);
+        ZwdUi.add(homeBody, appListStatus, 8);
 
-        LinearLayout shared = card(content, 10);
-        add(shared, heading("配置模板", 18, R.color.text_main), 0);
-        createTemplate = button("新建模板", () -> openTemplate(ProfileTemplates.newId(), false));
-        createTemplate.setEnabled(false);
-        styleButton(createTemplate, R.color.field, R.color.accent, R.color.outline, 12);
-        add(shared, createTemplate, 8);
-        templateList = column();
-        add(shared, templateList, 4);
-        renderTemplates();
+        // 1. Full-width diagonal blood-cloth hero action (breaks symmetric bento box)
+        chooseAppTile = ZwdUi.column(this);
+        chooseAppTile.setMinimumHeight(dp(134));
+        chooseAppTile.setPadding(dp(18), dp(15), dp(22), dp(22));
+        chooseAppTile.setRotation(-0.9f);
+        chooseAppTile.setClickable(true);
+        chooseAppTile.setFocusable(true);
+        chooseAppTile.setEnabled(false);
+        chooseAppTile.setOnClickListener(v -> {
+            ZwdBloodTheme.hapticShudder(v);
+            if (horrorOverlay != null) horrorOverlay.triggerTraumaFlash(false);
+            chooseInstalledApp();
+        });
+        ZwdUi.attachRitualPress(chooseAppTile);
 
-        configuredEntry = button("已配置应用  ›", () -> {
+        LinearLayout heroTopRow = ZwdUi.row(this);
+        heroTopRow.setGravity(Gravity.CENTER_VERTICAL);
+        chooseAppTag = ZwdUi.skewBadge(this, "入局", R.color.hero_top, R.color.hero_badge, R.color.blood_fresh);
+        heroTopRow.addView(chooseAppTag, new LinearLayout.LayoutParams(WRAP, WRAP));
+        View heroSp = new View(this);
+        heroTopRow.addView(heroSp, new LinearLayout.LayoutParams(0, 1, 1f));
+        chooseAppArrow = ZwdUi.text(this, "▸ 择一入局", 13, R.color.on_accent, true);
+        chooseAppArrow.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        heroTopRow.addView(chooseAppArrow, new LinearLayout.LayoutParams(WRAP, WRAP));
+        chooseAppTile.addView(heroTopRow, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        chooseAppTitle = ZwdUi.heading(this, "择 人 易 形", 24, R.color.on_accent);
+        chooseAppTitle.setLetterSpacing(0.14f);
+        ZwdUi.add(chooseAppTile, chooseAppTitle, 10);
+
+        chooseAppSub = ZwdUi.text(this, "正在读取应用列表…", 12.5f, R.color.on_accent, false);
+        chooseAppSub.setAlpha(0.86f);
+        ZwdUi.add(chooseAppTile, chooseAppSub, 4);
+
+        applyChooseAppTileStyle(false);
+        ZwdUi.add(homeBody, chooseAppTile, 4);
+
+        // 2. Asymmetric staggered hanging talismans row (NO horizontal alignment)
+        LinearLayout deck = ZwdUi.row(this);
+        deck.setClipChildren(false);
+        deck.setClipToPadding(false);
+        ZwdUi.add(homeBody, deck, 14);
+
+        // Left hanging funeral talisman slip: Configured Apps
+        LinearLayout configuredTile = ZwdUi.column(this);
+        configuredTilePlate = ZwdDrawables.tornFolio(
+                        this, ZwdDrawables.TornFolioDrawable.Style.FUNERAL_SLIP,
+                        R.color.talisman_paper, R.color.outline)
+                .seed(0x1201L)
+                .watermark("局")
+                .stitches(true)
+                .hangingCord(true, true)
+                .sideBite(true);
+        configuredTile.setBackground(configuredTilePlate);
+        configuredTile.setPadding(dp(15), dp(18), dp(18), dp(22));
+        configuredTile.setRotation(-2.0f);
+        configuredTile.setClickable(true);
+        configuredTile.setFocusable(true);
+        configuredTile.setOnClickListener(v -> {
             showingConfigured = true;
             configuredApps.setSelection(0);
             renderScreen();
         });
-        styleButton(configuredEntry, R.color.surface, R.color.accent, R.color.outline, 12);
-        add(content, configuredEntry, 10);
-        renderAppCatalog();
+        ZwdUi.attachRitualPress(configuredTile);
+
+        LinearLayout cfgTop = ZwdUi.row(this);
+        cfgTop.setGravity(Gravity.CENTER_VERTICAL);
+        TextView cfgTitle = ZwdUi.heading(this, "已入局", 15.5f, R.color.text_main);
+        cfgTop.addView(cfgTitle, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        configuredCountView = ZwdUi.heading(this, "0", 26, R.color.blood_fresh);
+        cfgTop.addView(configuredCountView, new LinearLayout.LayoutParams(WRAP, WRAP));
+        configuredTile.addView(cfgTop, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        configuredIconsPreview = new ConfiguredIconsRow(this);
+        configuredIconsPreview.setGravity(Gravity.CENTER_VERTICAL);
+        ZwdUi.add(configuredTile, configuredIconsPreview, 10);
+        renderConfiguredPreview(null);
+
+        LinearLayout.LayoutParams cfgLp = new LinearLayout.LayoutParams(0, WRAP, 1.08f);
+        cfgLp.setMarginEnd(dp(10));
+        deck.addView(configuredTile, cfgLp);
+
+        // Right hanging charred shrine plaque (dropped lower by 20dp): System Location
+        LinearLayout locationTile = ZwdUi.column(this);
+        locationTilePlate = ZwdDrawables.tornFolio(
+                        this, ZwdDrawables.TornFolioDrawable.Style.CHARRED_PLAQUE,
+                        R.color.charred_wood, R.color.outline)
+                .seed(0x1202L)
+                .watermark("遁")
+                .hangingCord(true, false)
+                .stitches(true)
+                .sideBite(true);
+        locationTile.setBackground(locationTilePlate);
+        locationTile.setPadding(dp(15), dp(18), dp(18), dp(20));
+        locationTile.setRotation(2.3f);
+        locationTile.setClickable(true);
+        locationTile.setFocusable(true);
+        locationTile.setOnClickListener(v -> startActivity(new Intent(this, SystemLocationActivity.class)));
+        ZwdUi.attachRitualPress(locationTile);
+
+        TextView locTitle = ZwdUi.heading(this, "移形换位", 16f, R.color.text_main);
+        locationTile.addView(locTitle, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        locationTileBadge = ZwdUi.skewBadge(this, "Root 遁法", R.color.field, R.color.text_muted, R.color.outline);
+        LinearLayout.LayoutParams locBadgeLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        locBadgeLp.topMargin = dp(10);
+        locationTile.addView(locationTileBadge, locBadgeLp);
+
+        LinearLayout.LayoutParams locLp = new LinearLayout.LayoutParams(0, WRAP, 1.0f);
+        locLp.topMargin = dp(20);
+        deck.addView(locationTile, locLp);
+
+        // 3. Conditional active location quick-stop blood tether HUD
+        homeLocationHud = ZwdUi.row(this);
+        homeLocationHud.setGravity(Gravity.CENTER_VERTICAL);
+        homeLocationHud.setBackground(ZwdDrawables.tornFolio(
+                        this, ZwdDrawables.TornFolioDrawable.Style.BLOOD_CLOTH,
+                        R.color.accent_soft, R.color.blood_fresh)
+                .seed(0x1203L)
+                .misregistered(true)
+                .bloodSeep(0.95f)
+                .crackLevel(0.85f)
+                .drips(true)
+                .shadowOffset(3, 4));
+        homeLocationHud.setPadding(dp(16), dp(12), dp(18), dp(18));
+        homeLocationHud.setVisibility(View.GONE);
+
+        homeLocationStatus = ZwdUi.text(this, "", 12.5f, R.color.hero_text, true);
+        homeLocationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        homeLocationHud.addView(homeLocationStatus, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        homeLocationStop = ZwdUi.button(this, "停止", this::stopHomeLocation);
+        homeLocationStop.setMinHeight(dp(40));
+        homeLocationStop.setMinimumHeight(dp(40));
+        homeLocationStop.setMinWidth(0);
+        homeLocationStop.setMinimumWidth(0);
+        ZwdUi.styleDanger(homeLocationStop, this);
+        homeLocationStop.setPadding(dp(16), dp(6), dp(16), dp(7));
+        LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        stopLp.setMarginStart(dp(10));
+        homeLocationHud.addView(homeLocationStop, stopLp);
+
+        ZwdUi.add(homeBody, homeLocationHud, 12);
+        renderHomeLocation();
+    }
+
+    private void applyChooseAppTileStyle(boolean enabledState) {
+        chooseAppPlate = ZwdDrawables.tornFolio(
+                        this,
+                        enabledState
+                                ? ZwdDrawables.TornFolioDrawable.Style.BLOOD_CLOTH
+                                : ZwdDrawables.TornFolioDrawable.Style.CHARRED_PLAQUE,
+                        enabledState ? R.color.accent_soft : R.color.surface,
+                        enabledState ? R.color.blood_fresh : R.color.outline)
+                .seed(0x1199L)
+                .shadowColor(enabledState ? R.color.accent_deep : R.color.ink_hard)
+                .watermark("皮")
+                .watermarkColor(enabledState ? R.color.on_accent : R.color.text_main, enabledState ? 28 : 16)
+                .misregistered(enabledState)
+                .bloodSeep(enabledState ? 0.72f : 0f)
+                .crackLevel(enabledState ? 0.65f : 0.15f)
+                .drips(enabledState)
+                .stitches(enabledState)
+                .sideBite(true);
+        chooseAppTile.setBackground(chooseAppPlate);
+        chooseAppTitle.setTextColor(getColor(enabledState ? R.color.on_accent : R.color.text_muted));
+        chooseAppSub.setTextColor(getColor(enabledState ? R.color.on_accent : R.color.text_muted));
+        chooseAppArrow.setTextColor(getColor(enabledState ? R.color.hero_badge : R.color.text_muted));
+        ZwdUi.styleSkewBadge(chooseAppTag, this,
+                enabledState ? R.color.hero_top : R.color.field,
+                enabledState ? R.color.hero_badge : R.color.text_muted,
+                enabledState ? R.color.blood_fresh : R.color.outline, false);
+    }
+
+    private void renderConfiguredPreview(List<AppCatalog.Entry> entries) {
+        configuredIconsPreview.removeAllViews();
+        if (entries == null || entries.isEmpty()) {
+            TextView emptyChip = ZwdUi.skewBadge(this, "尚无皮囊", R.color.field, R.color.text_muted, R.color.outline_subtle);
+            emptyChip.setTextSize(10.5f);
+            configuredIconsPreview.addView(emptyChip, new LinearLayout.LayoutParams(WRAP, WRAP));
+            return;
+        }
+        int show = Math.min(3, entries.size());
+        int size = dp(26);
+        for (int i = 0; i < show; i++) {
+            AppCatalog.Entry entry = entries.get(i);
+            ImageView img = new ImageView(this);
+            img.setImageDrawable(entry.application == null
+                    ? getPackageManager().getDefaultActivityIcon()
+                    : entry.application.loadIcon(getPackageManager()));
+            Boolean scoped = catalog == null ? null : catalog.inScope(entry.packageName);
+            int iconState = Boolean.FALSE.equals(scoped)
+                    ? ZwdDrawables.ICON_SEVERED
+                    : (Boolean.TRUE.equals(entry.enabled) ? ZwdDrawables.ICON_BOUND : ZwdDrawables.ICON_IDLE);
+            img.setBackground(ZwdDrawables.woundIconFrameDrawable(this, iconState, entry.packageName.hashCode()));
+            img.setPadding(dp(2), dp(2), dp(2), dp(2));
+            img.setRotation(i == 0 ? -4f : (i == 1 ? 3f : -2f));
+            img.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            if (i > 0) lp.setMarginStart(dp(5));
+            lp.topMargin = (i % 2 == 1) ? dp(4) : 0;
+            configuredIconsPreview.addView(img, lp);
+        }
+        if (entries.size() > 3) {
+            TextView more = ZwdUi.text(this, "+" + (entries.size() - 3), 11.5f, R.color.blood_fresh, true);
+            LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+            moreLp.setMarginStart(dp(5));
+            configuredIconsPreview.addView(more, moreLp);
+        }
+    }
+
+    private void buildTemplateGallery(LinearLayout homeBody) {
+        LinearLayout headerWrap = ZwdUi.column(this);
+        headerWrap.setClipChildren(false);
+        headerWrap.setClipToPadding(false);
+        ZwdUi.add(homeBody, headerWrap, 20);
+
+        templateCountBadge = ZwdUi.skewBadge(this, "0", R.color.field, R.color.text_muted, R.color.outline);
+        createTemplate = ZwdUi.button(this, "+ 造新面", () -> openTemplate(ProfileTemplates.newId(), false));
+        createTemplate.setEnabled(false);
+        createTemplate.setMinHeight(dp(36));
+        createTemplate.setMinimumHeight(dp(36));
+        createTemplate.setMinWidth(0);
+        createTemplate.setMinimumWidth(0);
+        createTemplate.setSingleLine(true);
+        ZwdUi.styleBrushButton(createTemplate, this, ZwdDrawables.BrushButtonDrawable.Variant.SECONDARY,
+                R.color.charred_wood, R.color.blood_fresh, R.color.outline);
+        createTemplate.setPadding(dp(12), dp(4), dp(12), dp(5));
+
+        LinearLayout templateTrailing = ZwdUi.row(this);
+        templateTrailing.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams badgeTrailingLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        badgeTrailingLp.setMarginEnd(dp(6));
+        templateTrailing.addView(templateCountBadge, badgeTrailingLp);
+        templateTrailing.addView(createTemplate, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        headerWrap.addView(ZwdUi.sectionRibbon(this, "面", "共用假面", templateTrailing,
+                () -> showInfoDialog("假面 · 共用模板",
+                        "多个应用共用同一套伪装参数，修改模板即可同步影响关联应用。\n\n"
+                                + "每个应用仅受一个模板统御；取消勾选或删除模板后，会恢复各自原有的独立配置。")));
+
+        HorizontalScrollView scroller = new HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setClipChildren(false);
+        scroller.setClipToPadding(false);
+        ZwdUi.add(homeBody, scroller, 4);
+
+        templateStrip = new TemplateRopeStrip(this);
+        templateStrip.setClipChildren(false);
+        templateStrip.setClipToPadding(false);
+        templateStrip.setPadding(dp(4), dp(8), dp(12), dp(16));
+        scroller.addView(templateStrip, new FrameLayout.LayoutParams(WRAP, WRAP));
+
+        renderTemplates();
     }
 
     private void buildConfiguredPage(LinearLayout page) {
-        configuredPage = column();
-        configuredPage.setPadding(dp(18), dp(10), dp(18), dp(18));
+        configuredPage = ZwdUi.column(this);
+        configuredPage.setPadding(dp(14), dp(10), dp(14), dp(12));
         page.addView(configuredPage, new LinearLayout.LayoutParams(MATCH, 0, 1));
-        add(configuredPage, heading("已配置应用", 21, R.color.text_main), 0);
+
+        configuredSearch = ZwdUi.searchBox(this, "搜索已入局应用名称或包名", query -> {
+            configuredQuery = query;
+            filterConfiguredApps();
+        });
+        ZwdUi.add(configuredPage, configuredSearch.container, 0);
+
+        LinearLayout chips = ZwdUi.row(this);
+        chips.setClipChildren(false);
+        chips.setClipToPadding(false);
+        ZwdUi.add(configuredPage, chips, 10);
+        String[] chipLabels = {"全部", "已启用", "已关闭", "未勾选"};
+        for (int i = 0; i < chipLabels.length; i++) {
+            int mode = i;
+            Button chip = ZwdUi.button(this, chipLabels[i], () -> {
+                configuredFilter = mode;
+                updateConfiguredFilterChips();
+                filterConfiguredApps();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
+            if (i > 0) lp.setMarginStart(dp(6));
+            chips.addView(chip, lp);
+            configuredFilterChips.add(chip);
+        }
+        updateConfiguredFilterChips();
 
         FrameLayout results = new FrameLayout(this);
         configuredPage.addView(results, new LinearLayout.LayoutParams(MATCH, 0, 1));
         results.setPadding(0, dp(8), 0, 0);
+
         configuredApps = new ListView(this);
         configuredApps.setDivider(new ColorDrawable(android.graphics.Color.TRANSPARENT));
-        configuredApps.setDividerHeight(dp(6));
-        configuredApps.setDrawSelectorOnTop(true);
+        configuredApps.setDividerHeight(dp(8));
+        configuredApps.setDrawSelectorOnTop(false);
+        configuredApps.setClipToPadding(false);
+        configuredApps.setPadding(0, 0, 0, dp(10));
         results.addView(configuredApps, new FrameLayout.LayoutParams(MATCH, MATCH));
 
-        configuredEmpty = text("正在读取应用列表…", 13, R.color.text_muted, false);
+        LinearLayout configuredEmptyBox = ZwdUi.column(this);
+        configuredEmptyBox.setGravity(Gravity.CENTER);
+        ZwdTileView emptyTile = new ZwdTileView(this);
+        emptyTile.setCompact(true);
+        emptyTile.setTileState(false, "", ZwdTileView.INK_CRIMSON, false);
+        emptyTile.setAlpha(0.75f);
+        emptyTile.setRotation(-10f);
+        emptyTile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        configuredEmptyBox.addView(emptyTile, new LinearLayout.LayoutParams(dp(44), dp(52)));
+
+        configuredEmpty = ZwdUi.text(this, "正在读取应用列表…", 13.5f, R.color.text_muted, false);
         configuredEmpty.setGravity(Gravity.CENTER);
-        results.addView(configuredEmpty, new FrameLayout.LayoutParams(MATCH, MATCH));
-        configuredApps.setEmptyView(configuredEmpty);
-        configuredAdapter = appRows(false);
+        ZwdUi.add(configuredEmptyBox, configuredEmpty, 10);
+        results.addView(configuredEmptyBox, new FrameLayout.LayoutParams(MATCH, MATCH));
+        configuredApps.setEmptyView(configuredEmptyBox);
+        configuredAdapter = appRows(false, false);
         configuredApps.setAdapter(configuredAdapter);
         configuredApps.setOnItemClickListener((parent, view, position, id) ->
                 select(configuredAdapter.getItem(position).packageName));
     }
 
+    private void updateConfiguredFilterChips() {
+        for (int i = 0; i < configuredFilterChips.size(); i++) {
+            ZwdUi.styleChip(configuredFilterChips.get(i), this, i == configuredFilter);
+        }
+    }
+
+    private void filterConfiguredApps() {
+        if (catalog == null) return;
+        String term = configuredQuery.trim().toLowerCase(Locale.ROOT);
+        List<AppCatalog.Entry> filtered = new ArrayList<>();
+        for (AppCatalog.Entry entry : catalog.configured) {
+            boolean matchesQuery = term.isEmpty()
+                    || entry.label.toLowerCase(Locale.ROOT).contains(term)
+                    || entry.packageName.toLowerCase(Locale.ROOT).contains(term);
+            if (!matchesQuery) continue;
+            Boolean scoped = catalog.inScope(entry.packageName);
+            boolean matchesFilter = switch (configuredFilter) {
+                case FILTER_ENABLED -> Boolean.TRUE.equals(entry.enabled);
+                case FILTER_DISABLED -> Boolean.FALSE.equals(entry.enabled);
+                case FILTER_UNSCOPED -> Boolean.FALSE.equals(scoped);
+                default -> true;
+            };
+            if (matchesFilter) filtered.add(entry);
+        }
+        configuredAdapter.setNotifyOnChange(false);
+        configuredAdapter.clear();
+        configuredAdapter.addAll(filtered);
+        configuredAdapter.notifyDataSetChanged();
+
+        if (catalog.configured.isEmpty()) {
+            configuredEmpty.setText(!profileApplication().isConnected() ? "连接 LSPosed 后可查看已存配置。"
+                    : catalog.configurationScanComplete ? "尚未保存过应用配置。" : "部分配置暂时无法读取。");
+        } else {
+            configuredEmpty.setText("没有符合筛选条件的应用");
+        }
+    }
+
     private void renderHomeLocation() {
         boolean hasSession = SystemLocationService.hasSession(locationState);
-        homeLocationStatus.setVisibility(hasSession ? View.VISIBLE : View.GONE);
-        homeLocationStop.setVisibility(hasSession ? View.VISIBLE : View.GONE);
-        homeLocationStop.setEnabled(!SystemLocationService.stopping());
-        homeLocationStop.setText(SystemLocationService.stopLabel(locationState));
-        if (SystemLocationService.stopping()) {
-            homeLocationStatus.setText("正在恢复系统定位设置…");
-        } else if (SystemLocationService.starting()) {
-            homeLocationStatus.setText("正在启动系统虚拟定位…");
-        } else if (SystemLocationService.running()) {
-            homeLocationStatus.setText("系统虚拟定位运行中");
+        boolean running = SystemLocationService.running();
+        boolean starting = SystemLocationService.starting();
+        boolean stopping = SystemLocationService.stopping();
+
+        homeLocationHud.setVisibility(hasSession ? View.VISIBLE : View.GONE);
+        homeLocationStop.setEnabled(!stopping);
+        homeLocationStop.setText(stopping ? "恢复中" : SystemLocationService.stopLabel(locationState));
+
+        String lat = locationState.getString(SystemLocationService.LATITUDE, "").trim();
+        String lon = locationState.getString(SystemLocationService.LONGITUDE, "").trim();
+        String coordSuffix = !lat.isEmpty() && !lon.isEmpty() ? "\n" + lat + ", " + lon : "";
+
+        locationTilePlate.misregistered(running || starting)
+                .hangingCord(true, running || starting)
+                .bloodSeep((running || starting) ? 0.90f : 0.25f)
+                .crackLevel((running || starting) ? 0.85f : 0.22f)
+                .drips(running || starting);
+        if (stopping) {
+            homeLocationStatus.setText("正在恢复系统定位…" + coordSuffix);
+            locationTileBadge.setText("恢复中");
+            ZwdUi.styleSkewBadge(locationTileBadge, this, R.color.warning_bg, R.color.warning_text, R.color.gold, false);
+        } else if (starting) {
+            homeLocationStatus.setText("正在启动虚拟定位…" + coordSuffix);
+            locationTileBadge.setText("启动中");
+            ZwdUi.styleSkewBadge(locationTileBadge, this, R.color.warning_bg, R.color.warning_text, R.color.gold, true);
+        } else if (running) {
+            homeLocationStatus.setText("遁形中 · 系统虚拟定位" + coordSuffix);
+            locationTileBadge.setText("● 遁形中");
+            ZwdUi.styleSkewBadge(locationTileBadge, this, R.color.jade_soft, R.color.jade, R.color.jade, true);
         } else if (hasSession) {
-            homeLocationStatus.setText("系统定位待恢复");
+            homeLocationStatus.setText("系统定位待恢复" + coordSuffix);
+            locationTileBadge.setText("待恢复");
+            ZwdUi.styleSkewBadge(locationTileBadge, this, R.color.warning_bg, R.color.warning_text, R.color.gold, false);
+        } else {
+            locationTileBadge.setText("Root 遁法");
+            ZwdUi.styleSkewBadge(locationTileBadge, this, R.color.field, R.color.text_muted, R.color.outline, false);
         }
+        updateGlobalBloodAtmosphere();
+    }
+
+    private void updateGlobalBloodAtmosphere() {
+        float level = Math.min(1f, (lastConfiguredCount / 6f) * 0.65f
+                + (SystemLocationService.running() ? 0.35f : 0f));
+        if (pageBackdrop != null) pageBackdrop.setBloodLevel(level);
+        if (stageHeader != null) stageHeader.setAtmosphereLevel(level);
+        if (horrorOverlay != null) horrorOverlay.setDreadLevel(level);
     }
 
     private void stopHomeLocation() {
         try {
+            ZwdBloodTheme.hapticDanger(homeLocationStop);
+            if (horrorOverlay != null) horrorOverlay.triggerTraumaFlash(true);
             SystemLocationService.requestStop(this);
             homeLocationStop.setEnabled(false);
             homeLocationStatus.setText("正在恢复系统定位设置…");
@@ -384,57 +782,92 @@ public final class ProfileActivity extends Activity {
         }
     }
 
-    private void buildProjectLinks(LinearLayout content) {
-        LinearLayout project = card(content, 14);
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(heading("道牒 · 关于", 18, R.color.text_main),
-                new LinearLayout.LayoutParams(0, WRAP, 1));
-        TextView version = text("版本 " + BuildConfig.VERSION_NAME, 12, R.color.accent, true);
-        version.setBackground(rounded(R.color.selected, 12, 0));
-        version.setPadding(dp(10), dp(5), dp(10), dp(5));
-        header.addView(version, new LinearLayout.LayoutParams(WRAP, WRAP));
-        add(project, header, 0);
+    private void buildProjectLinks(LinearLayout homeBody) {
+        // Open-abyss relic footer (NO boxed card)
+        ZwdUi.add(homeBody, ZwdDrawables.scarDivider(this, 0x1399L), 14);
 
-        updateButton = button("检查更新", () -> profileApplication().updater.check());
-        styleButton(updateButton, R.color.accent, R.color.on_accent, 0, 14);
-        add(project, updateButton, 12);
-        updateStatus = text("", 13, R.color.text_muted, false);
+        LinearLayout strip = ZwdUi.column(this);
+        strip.setPadding(dp(4), dp(4), dp(4), dp(10));
+        ZwdUi.add(homeBody, strip, 4);
+
+        LinearLayout row = ZwdUi.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        strip.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView version = ZwdUi.skewBadge(this, "v" + BuildConfig.VERSION_NAME,
+                R.color.accent_soft, R.color.blood_fresh, R.color.blood_fresh);
+        LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        verLp.setMarginEnd(dp(8));
+        row.addView(version, verLp);
+
+        updateButton = ZwdUi.button(this, "检查更新", () -> profileApplication().updater.check());
+        updateButton.setMinHeight(dp(38));
+        updateButton.setMinimumHeight(dp(38));
+        updateButton.setMinWidth(0);
+        updateButton.setMinimumWidth(0);
+        updateButton.setSingleLine(true);
+        ZwdUi.styleBrushButton(updateButton, this, ZwdDrawables.BrushButtonDrawable.Variant.PRIMARY,
+                R.color.accent, R.color.on_accent, R.color.ink_hard);
+        updateButton.setPadding(dp(16), dp(5), dp(16), dp(6));
+        updateButton.setTextSize(12.5f);
+        row.addView(updateButton, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        View spacer = new View(this);
+        row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        Button repository = compactLinkBtn("GitHub", () -> openLink(ReleaseUpdater.REPOSITORY));
+        LinearLayout.LayoutParams repoLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        repoLp.setMarginEnd(dp(6));
+        row.addView(repository, repoLp);
+
+        Button channel = compactLinkBtn("TG", () -> openLink("https://t.me/mbazhuan"));
+        row.addView(channel, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        updateStatus = ZwdUi.text(this, "", 12, R.color.text_muted, false);
         updateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         updateStatus.setVisibility(View.GONE);
-        add(project, updateStatus, 6);
-        updateDetails = button("查看更新详情", this::showUpdateDetails);
-        styleButton(updateDetails, R.color.field, R.color.accent, R.color.outline, 12);
-        updateDetails.setVisibility(View.GONE);
-        add(project, updateDetails, 6);
+        ZwdUi.add(strip, updateStatus, 8);
 
-        LinearLayout links = new LinearLayout(this);
-        Button repository = button("GitHub 仓库", () -> openLink(ReleaseUpdater.REPOSITORY));
-        Button channel = button("Telegram 频道", () -> openLink("https://t.me/mbazhuan"));
-        styleButton(repository, R.color.field, R.color.accent, R.color.outline, 12);
-        styleButton(channel, R.color.field, R.color.accent, R.color.outline, 12);
-        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, MATCH, 1);
-        first.setMarginEnd(dp(8));
-        links.addView(repository, first);
-        links.addView(channel, new LinearLayout.LayoutParams(0, MATCH, 1));
-        add(project, links, 8);
+        updateDetails = ZwdUi.button(this, "查看更新详情", this::showUpdateDetails);
+        ZwdUi.styleSecondary(updateDetails, this);
+        updateDetails.setVisibility(View.GONE);
+        ZwdUi.add(strip, updateDetails, 8);
+    }
+
+    private Button compactLinkBtn(String text, Runnable action) {
+        Button btn = ZwdUi.button(this, text, action);
+        btn.setMinHeight(dp(36));
+        btn.setMinimumHeight(dp(36));
+        btn.setMinWidth(0);
+        btn.setMinimumWidth(0);
+        btn.setSingleLine(true);
+        btn.setTextSize(12);
+        ZwdUi.styleBrushButton(btn, this, ZwdDrawables.BrushButtonDrawable.Variant.GHOST,
+                0, R.color.text_muted, R.color.outline);
+        btn.setPadding(dp(10), dp(4), dp(10), dp(6));
+        return btn;
     }
 
     private void openLink(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (ActivityNotFoundException e) {
-            new AlertDialog.Builder(this).setMessage("没有可打开此链接的应用。")
-                    .setPositiveButton("知道了", null).show();
+            showInfoDialog(null, "没有可打开此链接的应用。");
         }
     }
 
     private void renderUpdate(boolean busy, String message, ReleaseUpdater.Update update) {
         availableUpdate = update;
         updateButton.setEnabled(!busy);
-        updateButton.setText(busy ? "处理中…" : "检查更新");
-        styleButton(updateButton, busy ? R.color.field : R.color.accent,
-                busy ? R.color.text_muted : R.color.on_accent, 0, 14);
+        updateButton.setText(busy ? "检查中…" : "检查更新");
+        ZwdUi.styleBrushButton(updateButton, this,
+                busy ? ZwdDrawables.BrushButtonDrawable.Variant.SECONDARY
+                        : ZwdDrawables.BrushButtonDrawable.Variant.PRIMARY,
+                busy ? R.color.field : R.color.accent,
+                busy ? R.color.text_muted : R.color.on_accent,
+                busy ? R.color.outline : R.color.ink_hard);
+        updateButton.setPadding(dp(16), dp(5), dp(16), dp(6));
+        updateButton.setTextSize(12.5f);
         updateStatus.setText(message);
         updateStatus.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         updateDetails.setVisibility(!busy && update != null ? View.VISIBLE : View.GONE);
@@ -445,139 +878,226 @@ public final class ProfileActivity extends Activity {
         if (update == null) return;
         String size = Formatter.formatShortFileSize(this, update.size);
         String notes = update.notes.isEmpty() ? "发布者未提供更新说明。" : update.notes;
-        new AlertDialog.Builder(this)
-                .setTitle("更新至 " + update.tag)
-                .setMessage("下载大小 " + size + "。安装需要 Root 权限，并会重启应用。\n\n" + notes)
+        ZwdUi.styleDialog(this, ZwdUi.dialogBuilder(this, "更新至 " + update.tag,
+                        "下载大小 " + size + "。安装需要 Root 权限，并会重启应用。\n\n" + notes)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("安装更新", (dialog, which) -> profileApplication().updater.install(update))
-                .show();
+                .show());
     }
 
     private void buildEditor(LinearLayout content) {
-        editor = column();
+        editor = ZwdUi.column(this);
+        editor.setPadding(dp(14), dp(12), dp(14), dp(8));
+        editor.setClipChildren(false);
+        editor.setClipToPadding(false);
         editor.setVisibility(View.GONE);
-        add(content, editor, 0);
+        ZwdUi.add(content, editor, 0);
 
-        LinearLayout profile = card(editor, 0);
-        targetName = heading("", 21, R.color.text_main);
-        add(profile, targetName, 0);
-        targetPackage = text("", 13, R.color.text_muted, false);
-        targetPackage.setTextIsSelectable(true);
-        add(profile, targetPackage, 3);
-        targetScope = text("", 13, R.color.text_muted, true);
-        add(profile, targetScope, 4);
-        templateNameField = column();
-        add(profile, templateNameField, 0);
-        templateName = field(templateNameField, "模板名称", "例如 日本地区", 6);
+        // Top Possession Dossier Card
+        maskPreview = new ZwdDismissTagCard(this);
+        ZwdUi.add(editor, maskPreview, 0);
+
+        templateNameField = ZwdUi.column(this);
+        ZwdUi.add(maskPreview.extrasContainer, templateNameField, 0);
+        templateName = ZwdUi.inputField(this, templateNameField, "假面名称", "例如 日本地区", 2);
         templateName.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence t, int start, int count, int after) {}
             public void onTextChanged(CharSequence t, int start, int before, int count) { markEdited(); }
             public void afterTextChanged(Editable t) {}
         });
-        templateApps = button("选择应用", this::chooseTemplateApps);
-        styleButton(templateApps, R.color.field, R.color.accent, R.color.outline, 12);
-        add(profile, templateApps, 8);
-        deleteTemplate = button("删除模板", this::confirmDeleteTemplate);
-        styleButton(deleteTemplate, R.color.field, R.color.warning_text, R.color.outline, 12);
-        add(profile, deleteTemplate, 6);
-        linkedTemplate = button("编辑关联模板", () -> openTemplate(linkedTemplateId, true));
-        styleButton(linkedTemplate, R.color.field, R.color.accent, R.color.outline, 12);
-        add(profile, linkedTemplate, 8);
-        enabled = toggle(profile, "启用配置", 10);
-        enabled.setOnCheckedChangeListener((view, checked) -> markEdited());
-        regionPicker = button("选择地区预设", this::chooseRegion);
-        styleButton(regionPicker, R.color.field, R.color.accent, R.color.outline, 12);
-        add(profile, regionPicker, 8);
-        add(profile, text("将运营商、语言与地区和时区填入草稿。确认后点击保存。",
-                13, R.color.text_muted, false), 4);
 
-        LinearLayout sim = card(editor, 10);
-        add(sim, heading("壹 · 易名换姓", 17, R.color.text_main), 0);
-        maskSim = toggle(sim, "伪装 SIM 与运营商", 4);
-        carrierGroup = column();
-        add(sim, carrierGroup, 8);
-        carrier = choice(carrierGroup, "显示给应用的运营商", 0, null,
+        templateActionsRow = ZwdUi.row(this);
+        ZwdUi.add(maskPreview.extrasContainer, templateActionsRow, 10);
+        templateApps = ZwdUi.button(this, "关联应用", this::chooseTemplateApps);
+        ZwdUi.styleSecondary(templateApps, this);
+        LinearLayout.LayoutParams appsLp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        appsLp.setMarginEnd(dp(8));
+        templateActionsRow.addView(templateApps, appsLp);
+
+        deleteTemplate = ZwdUi.button(this, "销毁模板", this::confirmDeleteTemplate);
+        ZwdUi.styleDanger(deleteTemplate, this);
+        templateActionsRow.addView(deleteTemplate, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        linkedTemplateBanner = ZwdUi.column(this);
+        linkedTemplateBanner.setBackground(ZwdDrawables.omenBannerDrawable(this, false, 0x1811L));
+        linkedTemplateBanner.setPadding(dp(26), dp(10), dp(14), dp(10));
+        linkedTemplateHint = ZwdUi.text(this, "", 12.5f, R.color.warning_text, true);
+        linkedTemplateBanner.addView(linkedTemplateHint, new LinearLayout.LayoutParams(MATCH, WRAP));
+        linkedTemplate = ZwdUi.button(this, "去改关联模板  ›", () -> openTemplate(linkedTemplateId, true));
+        ZwdUi.styleSecondary(linkedTemplate, this);
+        ZwdUi.add(linkedTemplateBanner, linkedTemplate, 8);
+        ZwdUi.add(maskPreview.extrasContainer, linkedTemplateBanner, 4);
+
+        // Master switch + Region preset in OPEN dark section (not boxed)
+        LinearLayout masterOpen = ZwdUi.column(this);
+        masterOpen.setPadding(dp(4), dp(6), dp(4), dp(2));
+        ZwdUi.add(editor, masterOpen, 12);
+
+        enabled = new ZwdSwitchRow(this, "启用此伪装", "目标应用下次冷启动时生效");
+        enabled.setUseAccentTrack(true);
+        enabled.setOnCheckedChangeListener((view, checked) -> {
+            markEdited();
+            if (!populating) updateMaskPreview(true);
+        });
+        ZwdUi.add(masterOpen, enabled, 0);
+
+        regionPicker = ZwdUi.button(this, "⚡ 地区预设 · 一键填入运营商 / 语区 / 时区", this::chooseRegion);
+        ZwdUi.styleSecondary(regionPicker, this);
+        ZwdUi.add(masterOpen, regionPicker, 8);
+
+        ZwdUi.add(editor, ZwdDrawables.scarDivider(this, 0x1821L), 6);
+
+        // Panel 1: SIM & Carrier (Dossier Sheet)
+        LinearLayout sim = ZwdUi.card(this, editor, 6,
+                ZwdDrawables.TornFolioDrawable.Style.DOSSIER_SHEET, "卡", true, 0x1831L);
+        ZwdUi.add(sim, ZwdUi.sectionRibbon(this, "卡", "SIM 假卡身份", null,
+                () -> showInfoDialog("SIM 与运营商说明",
+                        "运营商字段留空时沿用上方预设；身份字段留空时保持隐藏。\n\n"
+                                + "IMSI 的 MCC/MNC 前缀需与运营商一致；号码、IMSI 和 ICCID 由你手动指定，不会自动生成。\n\n"
+                                + "系统读取权限限制仍然适用，双卡使用同一份伪装值。")), 0);
+
+        maskSim = new ZwdSwitchRow(this, "伪装 SIM 与运营商", "替换运营商名称、代码、ISO 与卡号");
+        ZwdUi.add(sim, maskSim, 6);
+
+        carrierGroup = ZwdUi.column(this);
+        ZwdUi.add(sim, carrierGroup, 4);
+        carrier = choice(carrierGroup, "运营商预设", 2, null,
                 () -> Arrays.stream(CarrierProfile.values()).map(option -> option.country).collect(Collectors.toList()),
                 code -> {
                     CarrierProfile option = CarrierProfile.forCountry(code);
                     return option.region + " · " + option.name + "（" + option.operator + "）";
                 });
         carrier.setValue(CarrierProfile.US.country);
-        add(carrierGroup, text("运营商字段留空时使用上方预设，身份字段留空时隐藏。",
-                13, R.color.text_muted, false), 8);
-        Button details = button("展开 / 收起 SIM 详细身份", () -> {});
-        LinearLayout advanced = column();
+
+        Button details = ZwdUi.button(this, "展开 SIM 详细身份  ▾", () -> {});
+        LinearLayout advanced = ZwdUi.column(this);
         advanced.setVisibility(View.GONE);
-        details.setOnClickListener(v -> advanced.setVisibility(
-                advanced.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
-        styleButton(details, R.color.selected, R.color.accent, R.color.outline, 6);
-        add(carrierGroup, details, 10);
-        add(carrierGroup, advanced, 0);
-        String[] labels = {"运营商名称 / SPN", "运营商代码 / MCC + MNC", "SIM 国家码 / ISO",
-                "用户识别码 / IMSI", "卡片序列号 / ICCID", "手机号码 / MSISDN", "用户组 / GID1", "用户组 / GID2"};
-        String[] hints = {"留空使用预设名称", "5 或 6 位数字，例如 310260", "两位字母，例如 us",
-                "14 或 15 位数字；留空隐藏", "18 至 22 位数字；留空隐藏", "+12025550123；留空隐藏", "十六进制；留空隐藏", "十六进制；留空隐藏"};
-        for (int i = 0; i < SimProfile.KEYS.length; i++) {
-            EditText input = field(advanced, labels[i], hints[i], 10);
-            input.addTextChangedListener(new TextWatcher() {
-                public void beforeTextChanged(CharSequence t, int start, int count, int after) {}
-                public void onTextChanged(CharSequence t, int start, int before, int count) { markEdited(); }
-                public void afterTextChanged(Editable t) {}
-            });
-            simFields.put(SimProfile.KEYS[i], input);
-        }
-        add(advanced, text("IMSI 的 MCC/MNC 前缀需与运营商一致。号码、IMSI 和 ICCID 由你指定；不会自动生成真实号码。系统权限限制仍然适用，双卡使用同一份伪装值。",
-                12, R.color.text_muted, false), 10);
+        details.setOnClickListener(v -> {
+            boolean show = advanced.getVisibility() != View.VISIBLE;
+            advanced.setVisibility(show ? View.VISIBLE : View.GONE);
+            details.setText(show ? "收起 SIM 详细身份  ▴" : "展开 SIM 详细身份  ▾");
+        });
+        ZwdUi.styleBrushButton(details, this, ZwdDrawables.BrushButtonDrawable.Variant.SECONDARY,
+                R.color.selected, R.color.blood_fresh, R.color.outline);
+        ZwdUi.add(carrierGroup, details, 10);
+        ZwdUi.add(carrierGroup, advanced, 4);
+
+        addSimField(advanced, "name", "运营商名称 / SPN", "留空沿用预设", 8);
+
+        LinearLayout opIsoRow = ZwdUi.row(this);
+        ZwdUi.add(advanced, opIsoRow, 0);
+        LinearLayout opCol = ZwdUi.column(this);
+        LinearLayout.LayoutParams opColLp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        opColLp.setMarginEnd(dp(8));
+        opIsoRow.addView(opCol, opColLp);
+        addSimField(opCol, "operator", "MCC + MNC", "如 310260", 10);
+
+        LinearLayout isoCol = ZwdUi.column(this);
+        opIsoRow.addView(isoCol, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        addSimField(isoCol, "iso", "国家码 / ISO", "如 us", 10);
+
+        addSimField(advanced, "imsi", "用户识别码 / IMSI", "14~15 位数字；留空隐藏", 10);
+        addSimField(advanced, "iccid", "卡片序列号 / ICCID", "18~22 位数字；留空隐藏", 10);
+        addSimField(advanced, "number", "手机号码 / MSISDN", "+12025550123；留空隐藏", 10);
+
+        LinearLayout gidRow = ZwdUi.row(this);
+        ZwdUi.add(advanced, gidRow, 0);
+        LinearLayout gid1Col = ZwdUi.column(this);
+        LinearLayout.LayoutParams gid1Lp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        gid1Lp.setMarginEnd(dp(8));
+        gidRow.addView(gid1Col, gid1Lp);
+        addSimField(gid1Col, "gid1", "用户组 / GID1", "十六进制；留空", 10);
+
+        LinearLayout gid2Col = ZwdUi.column(this);
+        gidRow.addView(gid2Col, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        addSimField(gid2Col, "gid2", "用户组 / GID2", "十六进制；留空", 10);
+
         maskSim.setOnCheckedChangeListener((view, checked) -> {
             carrierGroup.setVisibility(checked ? View.VISIBLE : View.GONE);
             markEdited();
+            if (!populating) updateMaskPreview(true);
         });
 
-        LinearLayout region = card(editor, 10);
-        add(region, heading("贰 · 移星换斗 · 语言与时区", 17, R.color.text_main), 0);
-        language = choice(region, "语言与地区", 12, "跟随系统", ProfileActivity::languageTags,
+        // Panel 2: Language & Timezone (Funeral Slip)
+        LinearLayout region = ZwdUi.card(this, editor, 12,
+                ZwdDrawables.TornFolioDrawable.Style.FUNERAL_SLIP, "时", false, 0x1832L);
+        ZwdUi.add(region, ZwdUi.sectionRibbon(this, "时", "语区与时辰错位", null, null), 0);
+        language = choice(region, "语言与地区", 10, "跟随系统", ProfileActivity::languageTags,
                 tag -> choiceLabel(Locale.forLanguageTag(tag).getDisplayName(), tag));
         TimeZoneNames zoneNames = TimeZoneNames.getInstance(Locale.getDefault());
         timeZone = choice(region, "时区", 12, "跟随系统", ZoneId::getAvailableZoneIds,
                 id -> choiceLabel(zoneNames.getExemplarLocationName(id), id));
 
-        LinearLayout fingerprint = card(editor, 10);
-        add(fingerprint, heading("叁 · 隐去来处 · 设备隐私", 17, R.color.text_main), 0);
-        maskFingerprint = toggle(fingerprint, "隔离设备标识", 6);
-        add(fingerprint, text("为此应用分配独立的 Android ID，隐藏部分广告和无线网络标识。",
-                13, R.color.text_muted, false), 0);
-        maskUsage = toggle(fingerprint, "隐藏系统使用记录", 8);
-        add(fingerprint, text("屏蔽 Android 使用统计和事件读取。", 13, R.color.text_muted, false), 0);
-        protectLocation = toggle(fingerprint, "保护真实位置", 8);
-        add(fingerprint, text("过滤受支持的系统定位结果，只接收带模拟标记的位置。"
-                + "隐藏 Wi-Fi、基站和蓝牙扫描线索。应用仍可能使用 IP 地址或已有定位记录。",
-                13, R.color.text_muted, false), 0);
-        maskFingerprint.setOnCheckedChangeListener((view, checked) -> markEdited());
-        maskUsage.setOnCheckedChangeListener((view, checked) -> markEdited());
-        protectLocation.setOnCheckedChangeListener((view, checked) -> markEdited());
+        // Panel 3: Device Privacy (Charred Plaque)
+        LinearLayout fingerprint = ZwdUi.card(this, editor, 12,
+                ZwdDrawables.TornFolioDrawable.Style.CHARRED_PLAQUE, "隐", true, 0x1833L);
+        ZwdUi.add(fingerprint, ZwdUi.sectionRibbon(this, "隐", "抹去痕迹", null,
+                () -> showInfoDialog("隐匿与定位边界",
+                        "「保护真实位置」会过滤受支持的系统定位与回调，只保留带模拟标记的位置，同时限制 Wi-Fi、基站与蓝牙扫描线索。\n\n"
+                                + "应用仍可能依据 IP 地址或本地缓存推断位置。需要系统级模拟位置时，请使用首页「移形换位」。")), 0);
+
+        maskFingerprint = new ZwdSwitchRow(this, "隔离设备标识", "分配独立 Android ID，隐藏广告与无线标识");
+        ZwdUi.add(fingerprint, maskFingerprint, 6);
+        ZwdUi.add(fingerprint, ZwdDrawables.scarDivider(this, 0x1841L), 2);
+        maskUsage = new ZwdSwitchRow(this, "隐藏使用记录", "屏蔽系统使用统计与事件读取");
+        ZwdUi.add(fingerprint, maskUsage, 2);
+        ZwdUi.add(fingerprint, ZwdDrawables.scarDivider(this, 0x1842L), 2);
+        protectLocation = new ZwdSwitchRow(this, "保护真实位置", "仅放行模拟定位，屏蔽 Wi-Fi / 基站 / 蓝牙线索");
+        ZwdUi.add(fingerprint, protectLocation, 2);
+
+        maskFingerprint.setOnCheckedChangeListener((view, checked) -> {
+            markEdited();
+            if (!populating) updateMaskPreview(true);
+        });
+        maskUsage.setOnCheckedChangeListener((view, checked) -> {
+            markEdited();
+            if (!populating) updateMaskPreview(true);
+        });
+        protectLocation.setOnCheckedChangeListener((view, checked) -> {
+            markEdited();
+            if (!populating) updateMaskPreview(true);
+        });
+    }
+
+    private void addSimField(LinearLayout parent, String key, String label, String hint, int marginTop) {
+        EditText input = ZwdUi.inputField(this, parent, label, hint, marginTop);
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence t, int start, int count, int after) {}
+            public void onTextChanged(CharSequence t, int start, int before, int count) { markEdited(); }
+            public void afterTextChanged(Editable t) {}
+        });
+        simFields.put(key, input);
     }
 
     private void buildFooter(LinearLayout page) {
-        footer = column();
-        footer.setBackgroundColor(getColor(R.color.surface));
-        footer.setElevation(dp(6));
-        footer.setPadding(dp(18), dp(10), dp(18), dp(10));
+        footer = ZwdUi.column(this);
+        footerBg = ZwdDrawables.tornDockDrawable(this, false);
+        footer.setBackground(footerBg);
+        footer.setPadding(dp(16), dp(16), dp(16), dp(12));
         footer.setVisibility(View.GONE);
-        add(page, footer, 0);
+        page.addView(footer, new LinearLayout.LayoutParams(MATCH, WRAP));
 
-        status = text("", 13, R.color.text_muted, false);
+        LinearLayout statusRow = ZwdUi.row(this);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        status = ZwdUi.text(this, "", 12.5f, R.color.text_muted, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(footer, status, 0);
+        statusRow.addView(status, new LinearLayout.LayoutParams(0, WRAP, 1f));
 
-        LinearLayout actions = new LinearLayout(this);
-        appInfo = button("应用信息", this::openTargetSettings);
-        styleButton(appInfo, R.color.field, R.color.accent, R.color.outline, 12);
+        saveSeal = new ZwdSlashStampView(this);
+        LinearLayout.LayoutParams sealLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        sealLp.setMarginStart(dp(8));
+        statusRow.addView(saveSeal, sealLp);
+        ZwdUi.add(footer, statusRow, 0);
+
+        LinearLayout actions = ZwdUi.row(this);
+        appInfo = ZwdUi.button(this, "应用信息", this::openTargetSettings);
+        ZwdUi.styleSecondary(appInfo, this);
         LinearLayout.LayoutParams infoLayout = new LinearLayout.LayoutParams(WRAP, WRAP);
         infoLayout.setMarginEnd(dp(8));
         actions.addView(appInfo, infoLayout);
-        saveButton = button("保存配置", this::save);
-        actions.addView(saveButton, new LinearLayout.LayoutParams(0, WRAP, 1));
-        add(footer, actions, 8);
+        saveButton = ZwdUi.button(this, "保存伪装", this::save);
+        actions.addView(saveButton, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        ZwdUi.add(footer, actions, 8);
     }
 
     @Override
@@ -608,6 +1128,8 @@ public final class ProfileActivity extends Activity {
         state.putBoolean("warning", warning);
         state.putBoolean("editing", editing);
         state.putBoolean("showing_configured", showingConfigured);
+        state.putInt("configured_filter", configuredFilter);
+        state.putString("configured_query", configuredQuery);
         if (showingConfigured) {
             View first = configuredApps.getChildAt(0);
             state.putInt("configured_position", first == null ? configuredPosition : configuredApps.getFirstVisiblePosition());
@@ -639,30 +1161,49 @@ public final class ProfileActivity extends Activity {
 
     private void showAppPicker(String batchId) {
         boolean selectingApps = batchId != null;
-        LinearLayout content = column();
-        SearchView search = new SearchView(this);
-        search.setIconifiedByDefault(false);
-        search.setQueryHint("搜索应用名称或包名");
-        add(content, search, 0);
-        TextView selectionSummary = text("", 13, R.color.text_muted, false);
+        LinearLayout content = ZwdUi.column(this);
+        content.setPadding(dp(16), dp(8), dp(16), dp(4));
+
+        final int[] pickerFilter = {0};
+        List<Button> pickerChips = new ArrayList<>();
+
+        final ZwdUi.SearchBoxHolder searchHolder = ZwdUi.searchBox(this, "搜索应用名称或包名", null);
         if (selectingApps) {
-            selectionSummary.setPadding(dp(16), 0, dp(16), dp(8));
+            searchHolder.setQuery(batchQuery);
+        }
+        ZwdUi.add(content, searchHolder.container, 0);
+
+        LinearLayout chipRow = ZwdUi.row(this);
+        chipRow.setClipChildren(false);
+        chipRow.setClipToPadding(false);
+        ZwdUi.add(content, chipRow, 8);
+
+        TextView selectionSummary = ZwdUi.text(this, "", 12.5f, R.color.text_muted, false);
+        if (selectingApps) {
+            selectionSummary.setBackground(ZwdDrawables.sealChip(this, R.color.field, R.color.text_muted,
+                    R.color.outline_subtle, false, false, 0x2901L));
+            selectionSummary.setPadding(dp(12), dp(6), dp(12), dp(6));
             selectionSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            add(content, selectionSummary, 0);
-            search.setQuery(batchQuery, false);
+            ZwdUi.add(content, selectionSummary, 8);
         }
 
         FrameLayout results = new FrameLayout(this);
-        int height = Math.min(dp(420), getResources().getDisplayMetrics().heightPixels / 2);
-        content.addView(results, new LinearLayout.LayoutParams(MATCH, height));
+        int height = Math.min(dp(390), getResources().getDisplayMetrics().heightPixels / 2);
+        LinearLayout.LayoutParams resLp = new LinearLayout.LayoutParams(MATCH, height);
+        resLp.topMargin = dp(8);
+        content.addView(results, resLp);
+
         ListView list = new ListView(this);
+        list.setDivider(new ColorDrawable(android.graphics.Color.TRANSPARENT));
+        list.setDividerHeight(dp(6));
         results.addView(list, new FrameLayout.LayoutParams(MATCH, MATCH));
-        TextView empty = text("没有匹配的应用", 14, R.color.text_muted, false);
+
+        TextView empty = ZwdUi.text(this, "没有匹配的应用", 14, R.color.text_muted, false);
         empty.setGravity(Gravity.CENTER);
         results.addView(empty, new FrameLayout.LayoutParams(MATCH, MATCH));
         list.setEmptyView(empty);
 
-        ArrayAdapter<AppCatalog.Entry> adapter = appRows(selectingApps);
+        ArrayAdapter<AppCatalog.Entry> adapter = appRows(selectingApps, true);
         list.setAdapter(adapter);
         Runnable updateSummary = () -> {
             if (!selectingApps) return;
@@ -673,7 +1214,7 @@ public final class ProfileActivity extends Activity {
                     + (scopeUnknown ? " · LSPosed 勾选状态未知" : ""));
         };
         Runnable updateResults = () -> {
-            String query = search.getQuery().toString().trim().toLowerCase(Locale.ROOT);
+            String query = searchHolder.query().trim().toLowerCase(Locale.ROOT);
             adapter.setNotifyOnChange(false);
             adapter.clear();
             List<AppCatalog.Entry> candidates = new ArrayList<>(catalog.installed);
@@ -684,31 +1225,50 @@ public final class ProfileActivity extends Activity {
                 }
             }
             for (AppCatalog.Entry app : candidates) {
-                if (app.label.toLowerCase(Locale.ROOT).contains(query)
-                        || app.packageName.toLowerCase(Locale.ROOT).contains(query)) {
-                    adapter.add(app);
-                }
+                boolean matchesQuery = app.label.toLowerCase(Locale.ROOT).contains(query)
+                        || app.packageName.toLowerCase(Locale.ROOT).contains(query);
+                if (!matchesQuery) continue;
+                boolean matchesFilter = switch (pickerFilter[0]) {
+                    case 1 -> Boolean.TRUE.equals(catalog.inScope(app.packageName));
+                    case 2 -> app.configured;
+                    default -> true;
+                };
+                if (matchesFilter) adapter.add(app);
             }
             adapter.notifyDataSetChanged();
             updateSummary.run();
         };
-        search.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
-            @Override
-            public boolean onQueryTextChange(String query) {
-                if (selectingApps) batchQuery = query;
+
+        String[] chipNames = {"全部", "LSPosed 已勾选", "已配置"};
+        for (int i = 0; i < chipNames.length; i++) {
+            int mode = i;
+            Button chip = ZwdUi.button(this, chipNames[i], () -> {
+                pickerFilter[0] = mode;
+                for (int j = 0; j < pickerChips.size(); j++) {
+                    ZwdUi.styleChip(pickerChips.get(j), this, j == mode);
+                }
                 updateResults.run();
                 list.setSelection(0);
-                return true;
-            }
+            });
+            ZwdUi.styleChip(chip, this, i == 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
+            if (i > 0) lp.setMarginStart(dp(6));
+            chipRow.addView(chip, lp);
+            pickerChips.add(chip);
+        }
 
-            @Override
-            public boolean onQueryTextSubmit(String query) {
-                search.clearFocus();
-                return true;
+        searchHolder.input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                String q = s == null ? "" : s.toString();
+                if (selectingApps) batchQuery = q;
+                updateResults.run();
+                list.setSelection(0);
             }
+            public void afterTextChanged(Editable s) {}
         });
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle(selectingApps ? "批量选择应用" : "选择应用")
+
+        AlertDialog.Builder builder = ZwdUi.dialogBuilder(this, selectingApps ? "批量关联应用" : "择人易形 · 选择应用", null)
                 .setView(content)
                 .setNegativeButton("取消", null);
         if (selectingApps) builder.setPositiveButton("保存关联", null);
@@ -733,6 +1293,7 @@ public final class ProfileActivity extends Activity {
         content.setFocusableInTouchMode(true);
         content.requestFocus();
         dialog.show();
+        ZwdUi.styleDialog(this, dialog);
         if (selectingApps) {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> saveTemplateApps(batchId, dialog));
         }
@@ -751,12 +1312,11 @@ public final class ProfileActivity extends Activity {
             long reassigned = selected.stream().map(current::assignedTo)
                     .filter(other -> !other.isEmpty() && !other.equals(id)).count();
             if (reassigned > 0) {
-                new AlertDialog.Builder(this)
-                        .setTitle("切换关联的模板？")
-                        .setMessage("其中 " + reassigned + " 个应用正在使用其他模板。保存后，它们会改用当前模板。")
+                ZwdUi.styleDialog(this, ZwdUi.dialogBuilder(this, "切换关联的模板？",
+                                "其中 " + reassigned + " 个应用正在使用其他模板。保存后，它们会改用当前模板。")
                         .setNegativeButton("取消", null)
                         .setPositiveButton("切换并保存", (confirmation, which) -> applyTemplateApps(id, selected, dialog))
-                        .show();
+                        .show());
             } else {
                 applyTemplateApps(id, selected, dialog);
             }
@@ -778,6 +1338,8 @@ public final class ProfileActivity extends Activity {
             showTarget();
             refreshCatalog();
             showStatus("已保存关联。请强行停止受影响的应用，再重新打开。", false);
+            saveSeal.stamp("已牵线");
+            if (horrorOverlay != null) horrorOverlay.triggerTraumaFlash(true);
         } catch (RuntimeException e) {
             toast("无法保存关联，请确认 LSPosed 已连接后重试。");
         }
@@ -811,60 +1373,160 @@ public final class ProfileActivity extends Activity {
     }
 
     private void renderTemplates() {
-        templateList.removeAllViews();
-        createTemplate.setEnabled(templates != null && profileApplication().isConnected());
-        if (templates == null) {
-            String message = "连接 LSPosed 后可管理配置模板。";
-            if (profileApplication().isConnected()) {
-                message = catalog == null ? "正在读取模板…" : "暂时无法读取模板，请重新打开应用。";
+        templateStrip.removeAllViews();
+        boolean connected = templates != null && profileApplication().isConnected();
+        createTemplate.setEnabled(connected);
+        ZwdUi.styleBrushButton(createTemplate, this, ZwdDrawables.BrushButtonDrawable.Variant.SECONDARY,
+                connected ? R.color.charred_wood : R.color.page,
+                connected ? R.color.blood_fresh : R.color.text_muted,
+                connected ? R.color.outline : R.color.outline_subtle);
+        createTemplate.setPadding(dp(12), dp(4), dp(12), dp(5));
+
+        if (templates == null || templates.names().isEmpty()) {
+            templateCountBadge.setText("0");
+            LinearLayout emptySlot = ZwdUi.column(this);
+            emptySlot.setBackground(ZwdDrawables.tornFolio(
+                            this, ZwdDrawables.TornFolioDrawable.Style.HOLLOW_CHALK,
+                            R.color.field, R.color.outline)
+                    .seed(0x1600L)
+                    .hangingCord(true, false));
+            emptySlot.setPadding(dp(16), dp(16), dp(18), dp(16));
+            emptySlot.setGravity(Gravity.CENTER_VERTICAL);
+            emptySlot.setMinimumWidth(dp(236));
+            emptySlot.setMinimumHeight(dp(96));
+            emptySlot.setRotation(-1.5f);
+
+            String headline = !profileApplication().isConnected() ? "灵脉未通 · 暂不可造面"
+                    : templates == null ? "正在读取模板…" : "+ 造一张新假面";
+            String subline = !profileApplication().isConnected() ? "点击右上「诀」查看启用步骤"
+                    : templates == null ? "请稍候" : "多个应用共用一套伪装参数";
+            emptySlot.addView(ZwdUi.heading(this, headline, 14.5f,
+                    connected ? R.color.blood_fresh : R.color.text_muted));
+            ZwdUi.add(emptySlot, ZwdUi.text(this, subline, 12, R.color.text_muted, false), 4);
+            if (connected) {
+                emptySlot.setClickable(true);
+                emptySlot.setFocusable(true);
+                emptySlot.setOnClickListener(v -> openTemplate(ProfileTemplates.newId(), false));
+                ZwdUi.attachRitualPress(emptySlot);
             }
-            add(templateList, text(message, 13, R.color.text_muted, false), 4);
+            LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+            emptyLp.topMargin = dp(12);
+            templateStrip.addView(emptySlot, emptyLp);
             return;
         }
+
         Map<String, String> names = templates.names();
+        templateCountBadge.setText(String.valueOf(names.size()));
         List<String> ids = new ArrayList<>(names.keySet());
         Collator collator = Collator.getInstance();
         ids.sort((first, second) -> collator.compare(names.get(first), names.get(second)));
-        for (String id : ids) {
-            Button item = button(names.get(id) + " · " + templates.members(id).size() + " 个应用"
-                    + (templates.enabled(id) ? "" : " · 已关闭"), () -> openTemplate(id, true));
-            styleButton(item, R.color.field, R.color.accent, R.color.outline, 12);
-            add(templateList, item, 6);
+
+        float[] tilts = {-2.8f, 2.2f, -1.7f, 2.7f};
+        int[] dropsDp = {12, 20, 10, 18};
+        for (int idx = 0; idx < ids.size(); idx++) {
+            String id = ids.get(idx);
+            boolean active = templates.enabled(id);
+            int memberCount = templates.members(id).size();
+
+            LinearLayout card = ZwdUi.column(this);
+            card.setBackground(ZwdDrawables.tornFolio(
+                            this, ZwdDrawables.TornFolioDrawable.Style.FUNERAL_SLIP,
+                            R.color.talisman_paper, active ? R.color.blood_fresh : R.color.outline)
+                    .seed(id.hashCode())
+                    .watermark("面")
+                    .misregistered(active)
+                    .stitches(active)
+                    .drips(active)
+                    .bloodSeep(active ? 0.80f : 0.14f)
+                    .crackLevel(active ? 0.65f : 0.12f)
+                    .hangingCord(true, active)
+                    .sideBite(true)
+                    .shadowColor(active ? R.color.accent_deep : R.color.ink_hard)
+                    .shadowOffset(4f, 5f));
+            card.setPadding(dp(14), dp(16), dp(18), dp(20));
+            card.setRotation(tilts[idx % tilts.length]);
+            card.setClickable(true);
+            card.setFocusable(true);
+            card.setOnClickListener(v -> openTemplate(id, true));
+            ZwdUi.attachRitualPress(card);
+
+            LinearLayout topRow = ZwdUi.row(this);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView badge = ZwdUi.skewBadge(this, active ? "启" : "停",
+                    active ? R.color.accent_deep : R.color.field,
+                    active ? R.color.on_accent : R.color.text_muted,
+                    active ? R.color.blood_fresh : R.color.outline);
+            badge.setTextSize(10.5f);
+            topRow.addView(badge, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+            View sp = new View(this);
+            topRow.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+
+            TextView arrow = ZwdUi.text(this, "›", 17, active ? R.color.blood_fresh : R.color.text_muted, true);
+            topRow.addView(arrow, new LinearLayout.LayoutParams(WRAP, WRAP));
+            card.addView(topRow, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+            TextView nameView = ZwdUi.heading(this, names.get(id), 14.5f, R.color.text_main);
+            nameView.setMaxLines(2);
+            nameView.setEllipsize(TextUtils.TruncateAt.END);
+            ZwdUi.add(card, nameView, 8);
+
+            View vSpacer = new View(this);
+            card.addView(vSpacer, new LinearLayout.LayoutParams(1, 0, 1f));
+
+            TextView meta = ZwdUi.text(this, memberCount + " 个应用", 11.5f,
+                    active ? R.color.blood_fresh : R.color.text_muted, true);
+            ZwdUi.add(card, meta, 6);
+
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(dp(156), dp(122));
+            cardLp.topMargin = dp(dropsDp[idx % dropsDp.length]);
+            if (idx > 0) cardLp.setMarginStart(dp(12));
+            templateStrip.addView(card, cardLp);
         }
     }
 
     private void renderAppCatalog() {
         if (catalog == null) return;
-        chooseApp.setEnabled(!catalog.installed.isEmpty());
+        boolean hasApps = !catalog.installed.isEmpty();
+        chooseAppTile.setEnabled(hasApps);
+        applyChooseAppTileStyle(hasApps);
+
         appListStatus.setVisibility(catalog.installedListUnavailable ? View.VISIBLE : View.GONE);
         appListStatus.setText("系统未提供安装列表，请检查本应用的应用列表访问权限。");
-        if (catalog.installed.isEmpty()) {
-            chooseApp.setText("暂时没有可选择的应用");
+        if (!hasApps) {
+            chooseAppSub.setText("暂时没有可选择的应用");
+            chooseAppArrow.setText("暂不可用");
         } else {
-            chooseApp.setText(catalog.installedListUnavailable ? "从已知应用选择" : "从已安装应用选择");
+            chooseAppSub.setText(catalog.installedListUnavailable ? "从已知应用中选择目标" : "从已安装应用中择一剥皮换面");
+            chooseAppArrow.setText("▸ 择一入局");
         }
-        configuredEntry.setText("已配置应用 · " + catalog.configured.size() + " 个  ›");
-        configuredEmpty.setText(!profileApplication().isConnected() ? "连接 LSPosed 后可查找以前保存的配置。"
-                : catalog.configurationScanComplete ? "还没有已保存的应用配置。" : "部分配置暂时无法读取。");
-        configuredAdapter.setNotifyOnChange(false);
-        configuredAdapter.clear();
-        configuredAdapter.addAll(catalog.configured);
-        configuredAdapter.notifyDataSetChanged();
-        if (configuredPosition >= 0 && !catalog.configured.isEmpty()) {
-            configuredApps.setSelectionFromTop(Math.min(configuredPosition, catalog.configured.size() - 1),
+
+        int configuredCount = catalog.configured.size();
+        lastConfiguredCount = configuredCount;
+        configuredCountView.setText(String.valueOf(configuredCount));
+        if (configuredTilePlate != null) {
+            configuredTilePlate.bloodSeep(Math.min(0.88f, configuredCount * 0.15f))
+                    .crackLevel(Math.min(0.85f, configuredCount * 0.14f))
+                    .drips(configuredCount >= 3);
+        }
+        renderConfiguredPreview(catalog.configured);
+        updateGlobalBloodAtmosphere();
+        filterConfiguredApps();
+        if (configuredPosition >= 0 && !configuredAdapter.isEmpty()) {
+            configuredApps.setSelectionFromTop(Math.min(configuredPosition, configuredAdapter.getCount() - 1),
                     configuredOffset);
             configuredPosition = -1;
         }
+        if (showingConfigured && !editing) {
+            topBar.setBadge(configuredCount + " 项", R.color.field, R.color.text_muted, R.color.outline);
+        }
     }
 
-    private ArrayAdapter<AppCatalog.Entry> appRows(boolean selectingApps) {
+    private ArrayAdapter<AppCatalog.Entry> appRows(boolean selectingApps, boolean inDialog) {
         return new ArrayAdapter<AppCatalog.Entry>(this, 0) {
             @Override
             public View getView(int position, View recycled, ViewGroup parent) {
-                AppRow row = recycled instanceof AppRow ? (AppRow) recycled : new AppRow(selectingApps);
-                if (recycled == null && parent == configuredApps) {
-                    row.setBackground(rounded(R.color.field, 10, R.color.outline));
-                }
+                AppRow row = recycled instanceof AppRow ? (AppRow) recycled : new AppRow(selectingApps, inDialog);
                 row.bind(getItem(position));
                 return row;
             }
@@ -872,73 +1534,151 @@ public final class ProfileActivity extends Activity {
     }
 
     private String scopeLabel(Boolean scoped) {
-        return scoped == null ? "LSPosed 勾选状态未知" : scoped ? "LSPosed 已勾选" : "LSPosed 未勾选";
+        return scoped == null ? "勾选未知" : scoped ? "LSPosed 已勾选" : "LSPosed 未勾选";
     }
 
     private final class AppRow extends LinearLayout {
+        private final boolean inDialog;
         private final ImageView icon;
         private final TextView name;
         private final TextView packageName;
-        private final TextView details;
+        private final TextView scopeBadge;
+        private final TextView configText;
         private final CheckBox checkBox;
 
-        AppRow(boolean selectingApps) {
+        AppRow(boolean selectingApps, boolean inDialog) {
             super(ProfileActivity.this);
+            this.inDialog = inDialog;
             setGravity(Gravity.CENTER_VERTICAL);
-            setPadding(dp(12), dp(9), dp(12), dp(9));
+            setPadding(dp(18), dp(12), dp(18), dp(15));
+
             icon = new ImageView(ProfileActivity.this);
+            icon.setBackground(ZwdDrawables.woundIconFrameDrawable(ProfileActivity.this, ZwdDrawables.ICON_IDLE, 0x2001L));
+            icon.setPadding(dp(4), dp(4), dp(4), dp(4));
             icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            addView(icon, new LinearLayout.LayoutParams(dp(36), dp(36)));
-            LinearLayout labels = column();
-            LinearLayout.LayoutParams labelLayout = new LinearLayout.LayoutParams(0, WRAP, 1);
+            addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+            LinearLayout labels = ZwdUi.column(ProfileActivity.this);
+            LinearLayout.LayoutParams labelLayout = new LinearLayout.LayoutParams(0, WRAP, 1f);
             labelLayout.setMarginStart(dp(12));
             addView(labels, labelLayout);
-            name = text("", 15, R.color.text_main, true);
-            packageName = text("", 12, R.color.text_muted, false);
+
+            name = ZwdUi.text(ProfileActivity.this, "", 15, R.color.text_main, true);
+            name.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            packageName = ZwdUi.text(ProfileActivity.this, "", 12, R.color.text_muted, false);
             packageName.setSingleLine(true);
             packageName.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-            details = text("", 12, R.color.text_muted, false);
-            add(labels, name, 0);
-            add(labels, packageName, 2);
-            add(labels, details, 3);
+
+            LinearLayout metaRow = ZwdUi.row(ProfileActivity.this);
+            metaRow.setGravity(Gravity.CENTER_VERTICAL);
+            scopeBadge = ZwdUi.skewBadge(ProfileActivity.this, "", R.color.field, R.color.text_muted, R.color.outline);
+            scopeBadge.setTextSize(10.5f);
+            metaRow.addView(scopeBadge, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+            configText = ZwdUi.text(ProfileActivity.this, "", 11.5f, R.color.text_muted, false);
+            configText.setSingleLine(true);
+            configText.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams cfgLp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+            cfgLp.setMarginStart(dp(6));
+            metaRow.addView(configText, cfgLp);
+
+            ZwdUi.add(labels, name, 0);
+            ZwdUi.add(labels, packageName, 2);
+            ZwdUi.add(labels, metaRow, 5);
+
             checkBox = selectingApps ? new CheckBox(ProfileActivity.this) : null;
             if (checkBox != null) {
                 checkBox.setClickable(false);
                 checkBox.setFocusable(false);
+                checkBox.setButtonTintList(ColorStateList.valueOf(getColor(R.color.blood_fresh)));
                 checkBox.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                addView(checkBox, new LinearLayout.LayoutParams(WRAP, WRAP));
+                LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                cbLp.setMarginStart(dp(6));
+                addView(checkBox, cbLp);
             }
         }
 
         void bind(AppCatalog.Entry app) {
+            long rowSeed = app.packageName.hashCode();
             icon.setImageDrawable(app.application == null ? getPackageManager().getDefaultActivityIcon()
                     : app.application.loadIcon(getPackageManager()));
             name.setText(app.label);
             packageName.setText(app.packageName);
             packageName.setVisibility(app.label.equals(app.packageName) ? View.GONE : View.VISIBLE);
+
             Boolean scoped = catalog.inScope(app.packageName);
-            String configuration = app.templateName.isEmpty()
-                    ? (app.configured ? " · 独立配置" : "") : " · 模板「" + app.templateName + "」";
-            if (Boolean.FALSE.equals(app.enabled)) configuration += " · 已关闭";
-            String installation = app.application == null ? " · 安装状态未确认" : "";
-            details.setText(scopeLabel(scoped) + configuration + installation);
-            details.setTextColor(getColor(Boolean.TRUE.equals(scoped) ? R.color.accent : R.color.text_muted));
-            if (checkBox != null) {
-                boolean selected = batchSelection.contains(app.packageName);
-                checkBox.setChecked(selected);
-                setContentDescription(app.label + "，" + (selected ? "已选" : "未选") + "，" + details.getText());
+            int iconState = Boolean.FALSE.equals(scoped)
+                    ? ZwdDrawables.ICON_SEVERED
+                    : ((Boolean.TRUE.equals(app.enabled) || !app.templateName.isEmpty())
+                            ? ZwdDrawables.ICON_BOUND : ZwdDrawables.ICON_IDLE);
+            icon.setBackground(ZwdDrawables.woundIconFrameDrawable(ProfileActivity.this, iconState, rowSeed));
+            scopeBadge.setText(scopeLabel(scoped));
+            if (Boolean.TRUE.equals(scoped)) {
+                ZwdUi.styleSkewBadge(scopeBadge, ProfileActivity.this,
+                        R.color.jade_soft, R.color.jade, R.color.jade, false);
+            } else if (Boolean.FALSE.equals(scoped)) {
+                ZwdUi.styleSkewBadge(scopeBadge, ProfileActivity.this,
+                        R.color.warning_bg, R.color.warning_text, R.color.gold, false);
+            } else {
+                ZwdUi.styleSkewBadge(scopeBadge, ProfileActivity.this,
+                        R.color.field, R.color.text_muted, R.color.outline, false);
             }
+            scopeBadge.setTextSize(10.5f);
+            scopeBadge.setPadding(dp(8), dp(2), dp(8), dp(2));
+
+            int smearColor = Boolean.TRUE.equals(scoped)
+                    ? (Boolean.FALSE.equals(app.enabled) ? R.color.text_muted : R.color.jade)
+                    : (Boolean.FALSE.equals(scoped) ? R.color.blood_fresh : R.color.outline);
+
+            StringBuilder cfg = new StringBuilder();
+            if (!app.templateName.isEmpty()) {
+                cfg.append("模板「").append(app.templateName).append("」");
+            } else if (app.configured) {
+                cfg.append("独立配置");
+            }
+            if (Boolean.FALSE.equals(app.enabled)) {
+                if (cfg.length() > 0) cfg.append(" · ");
+                cfg.append("已关闭");
+            }
+            if (app.application == null) {
+                if (cfg.length() > 0) cfg.append(" · ");
+                cfg.append("安装未确认");
+            }
+            configText.setText(cfg.toString());
+            configText.setVisibility(cfg.length() > 0 ? View.VISIBLE : View.GONE);
+
+            boolean selected = checkBox != null && batchSelection.contains(app.packageName);
+            if (checkBox != null) {
+                checkBox.setChecked(selected);
+                setContentDescription(app.label + "，" + (selected ? "已选" : "未选") + "，"
+                        + scopeBadge.getText() + (cfg.length() > 0 ? "，" + cfg : ""));
+            }
+
+            setBackground(ZwdDrawables.tornFolio(
+                            ProfileActivity.this,
+                            ZwdDrawables.TornFolioDrawable.Style.DOSSIER_SHEET,
+                            selected ? R.color.selected : (inDialog ? R.color.field : R.color.surface),
+                            selected ? R.color.blood_fresh : (inDialog ? R.color.outline_subtle : R.color.outline))
+                    .seed(rowSeed)
+                    .leftSmear(selected ? R.color.blood_fresh : smearColor)
+                    .misregistered(selected)
+                    .stitches(selected)
+                    .bloodSeep(selected ? 0.80f : (Boolean.TRUE.equals(app.enabled) ? 0.42f : 0.10f))
+                    .hangingCord(!app.templateName.isEmpty(), !Boolean.FALSE.equals(scoped))
+                    .crackLevel(selected ? 0.72f : ((Boolean.TRUE.equals(app.enabled) && Boolean.TRUE.equals(scoped)) ? 0.48f : 0f))
+                    .shadowOffset(inDialog ? 2.5f : 3.5f, inDialog ? 3.5f : 4.5f));
         }
     }
 
     private void chooseRegion() {
         RegionPreset[] regions = RegionPreset.values();
         CharSequence[] labels = Arrays.stream(regions).map(RegionPreset::label).toArray(CharSequence[]::new);
-        new AlertDialog.Builder(this)
-                .setTitle("选择地区预设")
+        ZwdUi.styleDialog(this, ZwdUi.dialogBuilder(this, "选择地区预设", null)
                 .setItems(labels, (dialog, position) -> previewRegion(regions[position]))
                 .setNegativeButton("取消", null)
-                .show();
+                .show());
     }
 
     private void previewRegion(RegionPreset region) {
@@ -954,12 +1694,11 @@ public final class ProfileActivity extends Activity {
             case "imsi" -> "用户识别码（IMSI）";
             default -> key;
         }).collect(Collectors.joining("\n"));
-        new AlertDialog.Builder(this)
-                .setTitle("预设与手填的 SIM 字段冲突")
-                .setMessage("应用预设会清空草稿中的以下字段，保存后生效。\n\n" + conflictList)
+        ZwdUi.styleDialog(this, ZwdUi.dialogBuilder(this, "预设与手填的 SIM 字段冲突",
+                        "应用预设会清空草稿中的以下字段，保存后生效。\n\n" + conflictList)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("应用到草稿", (dialog, which) -> applyRegionDraft(region, conflicts))
-                .show();
+                .show(), true);
     }
 
     private void applyRegionDraft(RegionPreset region, List<String> conflicts) {
@@ -974,6 +1713,7 @@ public final class ProfileActivity extends Activity {
         for (String key : conflicts) simFields.get(key).setText("");
         populating = false;
         markEdited();
+        updateMaskPreview(true);
     }
 
     private Map<String, String> readSimDraft() {
@@ -1024,10 +1764,10 @@ public final class ProfileActivity extends Activity {
                     populating = false;
                     if (templatePersisted) {
                         populate(current.read(templateId));
-                        message = "保存修改后，关联应用会在下次启动时使用新配置。";
+                        message = "保存后，关联应用将在下次启动时应用新假面。";
                     } else {
                         populate(true, false, "", "", "", false, false, false);
-                        message = "设置模板并保存后，即可批量勾选应用。";
+                        message = "保存模板后即可批量关联应用。";
                     }
                 }
             } else {
@@ -1039,11 +1779,11 @@ public final class ProfileActivity extends Activity {
                 deviceId = profile.deviceId;
                 populate(profile);
                 if (!linkedTemplateId.isEmpty()) {
-                    message = "此应用正在使用模板「" + linkedTemplateName + "」。";
+                    message = "受模板「" + linkedTemplateName + "」统御。";
                 } else {
                     message = individual.contains(Profile.KEY_ENABLED)
-                            ? (profile.enabled ? "此应用的配置已启用" : "此应用的配置已关闭")
-                            : "此应用尚未保存配置";
+                            ? (profile.enabled ? "当前应用已启用伪装" : "当前应用伪装已关闭")
+                            : "尚未保存配置";
                 }
             }
         } catch (IllegalArgumentException | ClassCastException e) {
@@ -1053,12 +1793,13 @@ public final class ProfileActivity extends Activity {
         } catch (RuntimeException e) {
             available = false;
             populate(false, false, "", "", "", false, false, false);
-            message = profileApplication().isConnected() ? "远程配置暂时无法读取，请返回首页后重试。"
+            message = profileApplication().isConnected() ? "远程配置暂时无法读取，请返回首页重试。"
                     : profileApplication().connection();
             warn = true;
         }
         showTarget();
         showStatus(message, warn);
+        updateMaskPreview(false);
     }
 
     private void populate(Profile profile) {
@@ -1091,26 +1832,72 @@ public final class ProfileActivity extends Activity {
 
     private void showTarget() {
         boolean editingTemplate = templateId != null;
+        maskPreview.targetIcon.setVisibility(editingTemplate ? View.GONE : View.VISIBLE);
+        maskPreview.templateTile.setVisibility(editingTemplate ? View.VISIBLE : View.GONE);
         templateNameField.setVisibility(editingTemplate ? View.VISIBLE : View.GONE);
-        templateApps.setVisibility(editingTemplate && templatePersisted ? View.VISIBLE : View.GONE);
-        deleteTemplate.setVisibility(templateApps.getVisibility());
-        linkedTemplate.setVisibility(linkedTemplateId.isEmpty() ? View.GONE : View.VISIBLE);
-        targetScope.setVisibility(editingTemplate ? View.GONE : View.VISIBLE);
+        templateActionsRow.setVisibility(editingTemplate && templatePersisted ? View.VISIBLE : View.GONE);
+        linkedTemplateBanner.setVisibility(linkedTemplateId.isEmpty() ? View.GONE : View.VISIBLE);
+        maskPreview.extrasContainer.setVisibility(
+                (editingTemplate || !linkedTemplateId.isEmpty()) ? View.VISIBLE : View.GONE);
+        maskPreview.targetScope.setVisibility(editingTemplate ? View.GONE : View.VISIBLE);
+
         if (editingTemplate) {
-            targetName.setText(templatePersisted ? "编辑模板" : "新建模板");
-            targetPackage.setVisibility(View.GONE);
+            maskPreview.setControlState(false, null);
+            String title = templatePersisted ? "编辑假面" : "捏造新面";
+            maskPreview.targetName.setText(title);
+            maskPreview.targetPackage.setVisibility(View.GONE);
             int count = templates == null ? 0 : templates.members(templateId).size();
-            templateApps.setText("选择应用 · 已关联 " + count + " 个");
+            templateApps.setText("关联应用 · " + count + " 个");
+            if (editing) topBar.setTitle(title);
             return;
         }
         AppCatalog.Entry app = catalog == null ? null : catalog.byPackage.get(loadedPackage);
-        targetName.setText(app == null ? loadedPackage : app.label);
-        targetPackage.setText(loadedPackage);
-        targetPackage.setVisibility(app == null || app.label.equals(loadedPackage) ? View.GONE : View.VISIBLE);
+        Drawable icon = app == null || app.application == null ? getPackageManager().getDefaultActivityIcon()
+                : app.application.loadIcon(getPackageManager());
+        maskPreview.targetIcon.setImageDrawable(icon);
+        String label = app == null ? loadedPackage : app.label;
+        maskPreview.targetName.setText(label);
+        maskPreview.targetPackage.setText(loadedPackage);
+        maskPreview.targetPackage.setVisibility(app == null || app.label.equals(loadedPackage) ? View.GONE : View.VISIBLE);
         Boolean scoped = catalog == null ? null : catalog.inScope(loadedPackage);
-        targetScope.setText(Boolean.FALSE.equals(scoped) ? "LSPosed 未勾选，请在管理器中勾选此应用"
+        maskPreview.setControlState(!linkedTemplateId.isEmpty(), scoped);
+        maskPreview.targetScope.setText(Boolean.FALSE.equals(scoped) ? "LSPosed 未勾选"
                 : scopeLabel(scoped));
-        targetScope.setTextColor(getColor(Boolean.FALSE.equals(scoped) ? R.color.warning_text : R.color.text_muted));
+        if (Boolean.TRUE.equals(scoped)) {
+            ZwdUi.styleSkewBadge(maskPreview.targetScope, this,
+                    R.color.jade_soft, R.color.jade, R.color.jade, false);
+        } else if (Boolean.FALSE.equals(scoped)) {
+            ZwdUi.styleSkewBadge(maskPreview.targetScope, this,
+                    R.color.warning_bg, R.color.warning_text, R.color.gold, false);
+        } else {
+            ZwdUi.styleSkewBadge(maskPreview.targetScope, this,
+                    R.color.field, R.color.text_muted, R.color.outline, false);
+        }
+        linkedTemplateHint.setText("当前受模板「" + linkedTemplateName + "」统御，参数随模板同步。");
+        if (editing) topBar.setTitle(label);
+    }
+
+    private void updateMaskPreview(boolean animate) {
+        if (maskPreview == null) return;
+        CarrierProfile cp = CarrierProfile.forCountry(carrier.value);
+        String simSummary = cp.region + " · " + cp.operator;
+        String lang = language.value == null ? "" : language.value;
+        String tz = timeZone.value == null ? "" : timeZone.value;
+        boolean hasRegion = !lang.isEmpty() || !tz.isEmpty();
+        String regionSummary;
+        if (!lang.isEmpty() && !tz.isEmpty()) {
+            String shortTz = tz.contains("/") ? tz.substring(tz.lastIndexOf('/') + 1).replace('_', ' ') : tz;
+            regionSummary = lang + " · " + shortTz;
+        } else if (!lang.isEmpty()) {
+            regionSummary = lang;
+        } else {
+            regionSummary = tz.contains("/") ? tz.substring(tz.lastIndexOf('/') + 1).replace('_', ' ') : tz;
+        }
+        int privacyCount = (maskFingerprint.isChecked() ? 1 : 0)
+                + (maskUsage.isChecked() ? 1 : 0)
+                + (protectLocation.isChecked() ? 1 : 0);
+        maskPreview.update(enabled.isChecked(), maskSim.isChecked(), simSummary,
+                hasRegion, regionSummary, privacyCount, animate);
     }
 
     private void setEditing(boolean show) {
@@ -1131,15 +1918,35 @@ public final class ProfileActivity extends Activity {
             pageBackRegistered = subpage;
         }
         boolean list = showingConfigured && !editing;
-        String destination = editing && showingConfigured ? "返回已配置应用" : "返回首页";
-        backToApps.setText("‹  " + destination);
-        backToApps.setContentDescription(destination);
-        backToApps.setVisibility(subpage ? View.VISIBLE : View.GONE);
+        String destination = editing && showingConfigured ? "返回已入局应用" : "返回戏台";
+        topBar.setBack(editing && showingConfigured ? "‹ 列表" : "‹ 戏台", destination);
+        topBar.root.setVisibility(subpage ? View.VISIBLE : View.GONE);
+        if (list) {
+            topBar.setTitle("已入局应用");
+            int count = catalog == null ? 0 : catalog.configured.size();
+            topBar.setBadge(count > 0 ? count + " 项" : "", R.color.field, R.color.text_muted, R.color.outline);
+        } else if (editing) {
+            showTarget();
+            updateTopBarEditorBadge();
+        }
         scroll.setVisibility(list ? View.GONE : View.VISIBLE);
         configuredPage.setVisibility(list ? View.VISIBLE : View.GONE);
         picker.setVisibility(subpage ? View.GONE : View.VISIBLE);
         editor.setVisibility(editing ? View.VISIBLE : View.GONE);
         footer.setVisibility(editing ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateTopBarEditorBadge() {
+        if (!editing) return;
+        if (dirty) {
+            topBar.setBadge("待保存", R.color.warning_bg, R.color.warning_text, R.color.gold);
+        } else if (!linkedTemplateId.isEmpty()) {
+            topBar.setBadge("模板统御", R.color.jade_soft, R.color.jade, R.color.jade);
+        } else if (saved) {
+            topBar.setBadge("已易形", R.color.jade_soft, R.color.jade, R.color.jade);
+        } else {
+            topBar.setBadge("", R.color.field, R.color.text_muted, R.color.outline);
+        }
     }
 
     private void navigateBack() {
@@ -1154,24 +1961,27 @@ public final class ProfileActivity extends Activity {
 
     private void returnToPicker() {
         if (dirty) {
-            new AlertDialog.Builder(this)
-                    .setTitle("放弃未保存的修改？")
+            ZwdBloodTheme.hapticDanger(footer);
+            ZwdUi.styleDialog(this, ZwdUi.dialogBuilder(this, "放弃未保存的修改？", "当前改动尚未保存，返回后将不会保留。")
                     .setNegativeButton("继续编辑", null)
                     .setPositiveButton("放弃修改", (dialog, which) -> closeEditor())
-                    .show();
+                    .show(), true);
         } else {
             closeEditor();
         }
     }
 
     private void closeEditor() {
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(editor.getWindowToken(), 0);
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(editor.getWindowToken(), 0);
         editor.clearFocus();
         loadedPackage = null;
         templateId = null;
         linkedTemplateId = "";
         linkedTemplateName = "";
         dirty = false;
+        updateFooterBleed(false);
+        saveSeal.clear();
         clearBatchPicker();
         setEditing(false);
     }
@@ -1180,7 +1990,39 @@ public final class ProfileActivity extends Activity {
         if (!populating && (loadedPackage != null || templateId != null) && available) {
             dirty = true;
             saved = false;
+            saveSeal.clear();
             showStatus("有未保存的修改", false);
+        }
+    }
+
+    private void updateFooterBleed(boolean bleeding) {
+        if (footerBg != null) {
+            footerBg.setDirtyBleeding(bleeding);
+        }
+        if (bleeding && ValueAnimator.areAnimatorsEnabled() && ZwdBloodTheme.isRich(this)) {
+            if (footerBleedAnim == null) {
+                ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+                anim.setDuration(2000);
+                anim.setRepeatCount(ValueAnimator.INFINITE);
+                anim.setInterpolator(new LinearInterpolator());
+                anim.addUpdateListener(a -> {
+                    if (footerBg != null) footerBg.setPulsePhase((float) a.getAnimatedValue());
+                });
+                footerBleedAnim = anim;
+                anim.start();
+            }
+        } else {
+            stopFooterBleedAnim();
+        }
+    }
+
+    private void stopFooterBleedAnim() {
+        if (footerBleedAnim != null) {
+            footerBleedAnim.cancel();
+            footerBleedAnim = null;
+        }
+        if (footerBg != null) {
+            footerBg.setPulsePhase(0f);
         }
     }
 
@@ -1211,7 +2053,9 @@ public final class ProfileActivity extends Activity {
                 populate(profile);
                 dirty = false;
                 saved = true;
-                showStatus("已保存。请强行停止目标应用，再重新打开。", false);
+                showStatus("已易形保存。请强行停止目标应用，再重新打开。", false);
+                saveSeal.stamp("已易形");
+                if (horrorOverlay != null) horrorOverlay.triggerTraumaFlash(true);
             } else {
                 showStatus("写入失败，请重试。", true);
             }
@@ -1240,18 +2084,20 @@ public final class ProfileActivity extends Activity {
         renderTemplates();
         showTarget();
         refreshCatalog();
-        showStatus(firstSave ? "模板已保存，可以批量选择应用。"
+        showStatus(firstSave ? "模板已保存，可立即关联应用。"
                 : "模板已保存。请强行停止关联应用，再重新打开。", false);
+        saveSeal.stamp("成假面");
+        if (horrorOverlay != null) horrorOverlay.triggerTraumaFlash(true);
         if (firstSave) chooseTemplateApps();
     }
 
     private void confirmDeleteTemplate() {
         String id = templateId;
-        new AlertDialog.Builder(this)
-                .setTitle("删除此模板？")
-                .setMessage("关联应用会解除关联，并恢复各自原有的独立配置。")
+        ZwdBloodTheme.hapticDanger(deleteTemplate);
+        ZwdUi.styleDialog(this, ZwdUi.dialogBuilder(this, "销毁此假面模板？",
+                        "关联应用会解除关联，并恢复各自原有的独立配置。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("删除模板", (dialog, which) -> {
+                .setPositiveButton("销毁模板", (dialog, which) -> {
                     try {
                         ProfileTemplates.Store store = profileApplication().templates();
                         if (!store.delete(id)) {
@@ -1262,12 +2108,13 @@ public final class ProfileActivity extends Activity {
                         closeEditor();
                         renderTemplates();
                         refreshCatalog();
-                        toast("模板已删除，请重新启动原来关联的应用。");
+                        if (horrorOverlay != null) horrorOverlay.triggerTraumaFlash(true);
+                        toast("模板已删除，请重启原来关联的应用。");
                     } catch (RuntimeException e) {
                         showStatus("无法删除模板，请确认 LSPosed 已连接后重试。", true);
                     }
                 })
-                .show();
+                .show(), true);
     }
 
     private void openTargetSettings() {
@@ -1286,16 +2133,21 @@ public final class ProfileActivity extends Activity {
 
     private void updateConnection() {
         ProfileApplication app = profileApplication();
-        frameworkStatus.setText(app.connection());
-        if (!app.isConnected()) templates = null;
+        boolean connected = app.isConnected();
+        String msg = app.connection();
+        stageHeader.setFrameworkStatus(connected, msg);
+        frameworkTape.setText(msg + " · 点击查看启用步骤");
+        frameworkTape.setVisibility(connected ? View.GONE : View.VISIBLE);
+
+        if (!connected) templates = null;
         renderTemplates();
         if (resumed) refreshCatalog();
-        if (!editing || available == app.isConnected()) {
+        if (!editing || available == connected) {
             return;
         }
-        available = app.isConnected();
+        available = connected;
         if (!available) {
-            showStatus(app.connection(), true);
+            showStatus(msg, true);
         } else if (dirty) {
             showStatus("有未保存的修改", false);
         } else {
@@ -1320,113 +2172,43 @@ public final class ProfileActivity extends Activity {
         templateApps.setEnabled(available && !dirty);
         deleteTemplate.setEnabled(available && !dirty);
         linkedTemplate.setEnabled(available);
+
         status.setText(message);
-        status.setTextColor(getColor(warn ? R.color.warning_text : R.color.text_muted));
-        status.setBackground(warn ? rounded(R.color.warning_bg, 10, 0) : null);
-        status.setPadding(warn ? dp(10) : 0, warn ? dp(7) : 0, warn ? dp(10) : 0, warn ? dp(7) : 0);
+        status.setTextColor(getColor(warn ? R.color.danger : R.color.text_muted));
+        status.setBackground(warn ? ZwdDrawables.omenBannerDrawable(this, true, 0x1911L) : null);
+        status.setPadding(warn ? dp(24) : 0, warn ? dp(6) : 0, warn ? dp(10) : 0, warn ? dp(6) : 0);
+        updateFooterBleed(editing && dirty);
+
+        if (saved && !dirty && linkedTemplateId.isEmpty() && saveSeal.getVisibility() != View.VISIBLE) {
+            saveSeal.showStatic(templateId != null ? "成假面" : "已易形");
+        } else if (dirty || !saved) {
+            saveSeal.clear();
+        }
+
         appInfo.setVisibility(templateId == null && available && !dirty && (saved || enabled.isChecked())
                 ? View.VISIBLE : View.GONE);
         saveButton.setVisibility(linkedTemplateId.isEmpty() ? View.VISIBLE : View.GONE);
         saveButton.setEnabled(canEdit && dirty);
-        saveButton.setText(saved ? "已保存" : templateId != null ? "保存模板" : "保存配置");
-        styleButton(saveButton, saveButton.isEnabled() ? R.color.accent : R.color.field,
-                saveButton.isEnabled() ? R.color.on_accent : R.color.text_muted, 0, 14);
-    }
-
-    private LinearLayout card(LinearLayout parent, int margin) {
-        LinearLayout card = column();
-        card.setBackground(rounded(R.color.surface, 6, R.color.outline));
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        add(parent, card, margin);
-        return card;
-    }
-
-    private LinearLayout column() {
-        LinearLayout group = new LinearLayout(this);
-        group.setOrientation(LinearLayout.VERTICAL);
-        return group;
-    }
-
-    private TextView heading(String title, int size, int color) {
-        TextView view = text(title, size, color, true);
-        view.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        if (Build.VERSION.SDK_INT >= 28) {
-            view.setAccessibilityHeading(true);
-        }
-        return view;
-    }
-
-    private TextView text(String value, int size, int color, boolean bold) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(getColor(color));
-        if (bold) {
-            view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        }
-        return view;
-    }
-
-    private Button button(String title, Runnable action) {
-        Button view = new Button(this);
-        view.setText(title);
-        view.setAllCaps(false);
-        view.setMinHeight(dp(48));
-        view.setMinimumHeight(dp(48));
-        view.setStateListAnimator(null);
-        view.setOnClickListener(v -> action.run());
-        return view;
-    }
-
-    private void styleButton(Button view, int fill, int ink, int stroke, int radius) {
-        view.setTextSize(14);
-        view.setTextColor(getColor(ink));
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(
-                (getColor(ink) & 0x00ffffff) | 0x26000000), rounded(fill, radius, stroke), null));
-        view.setPadding(dp(12), dp(8), dp(12), dp(8));
-    }
-
-    private Switch toggle(LinearLayout parent, String title, int margin) {
-        Switch view = new Switch(this);
-        view.setText(title);
-        view.setTextSize(15);
-        view.setTextColor(getColor(R.color.text_main));
-        view.setSwitchPadding(dp(16));
-        view.setMinHeight(dp(48));
-        add(parent, view, margin);
-        return view;
-    }
-
-    private EditText field(LinearLayout parent, String label, String hint, int margin) {
-        EditText view = new EditText(this);
-        view.setId(View.generateViewId());
-        view.setSingleLine(true);
-        view.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        view.setTextSize(15);
-        view.setTextColor(getColor(R.color.text_main));
-        view.setHintTextColor(getColor(R.color.text_muted));
-        view.setHint(hint);
-        view.setSelectAllOnFocus(true);
-        view.setMinHeight(dp(48));
-        view.setBackground(rounded(R.color.field, 12, R.color.outline));
-        view.setPadding(dp(12), dp(8), dp(12), dp(8));
-        view.setOnFocusChangeListener((field, focused) ->
-                field.setBackground(rounded(R.color.field, 12, focused ? R.color.accent : R.color.outline)));
-        TextView caption = text(label, 14, R.color.text_main, true);
-        caption.setLabelFor(view.getId());
-        add(parent, caption, margin);
-        add(parent, view, 5);
-        return view;
+        saveButton.setText(saved ? "已保存" : templateId != null ? "保存模板" : "保存伪装");
+        ZwdUi.styleBrushButton(saveButton, this,
+                saveButton.isEnabled()
+                        ? ZwdDrawables.BrushButtonDrawable.Variant.PRIMARY
+                        : ZwdDrawables.BrushButtonDrawable.Variant.SECONDARY,
+                saveButton.isEnabled() ? R.color.accent : R.color.field,
+                saveButton.isEnabled() ? R.color.on_accent : R.color.text_muted,
+                saveButton.isEnabled() ? R.color.ink_hard : R.color.outline);
+        updateTopBarEditorBadge();
     }
 
     private ChoiceField choice(LinearLayout parent, String title, int margin, String emptyLabel,
                                Supplier<Collection<String>> options, Function<String, String> label) {
         ChoiceField view = new ChoiceField(title, emptyLabel, options, label);
         view.setId(View.generateViewId());
-        TextView caption = text(title, 14, R.color.text_main, true);
+        TextView caption = ZwdUi.text(this, title, 13f, R.color.text_main, true);
+        caption.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         caption.setLabelFor(view.getId());
-        add(parent, caption, margin);
-        add(parent, view, 5);
+        ZwdUi.add(parent, caption, margin);
+        ZwdUi.add(parent, view, 5);
         return view;
     }
 
@@ -1460,9 +2242,14 @@ public final class ProfileActivity extends Activity {
             this.label = label;
             setAllCaps(false);
             setMinHeight(dp(48));
+            setMinimumHeight(dp(48));
             setStateListAnimator(null);
             setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            styleButton(this, R.color.field, R.color.text_main, R.color.outline, 12);
+            setSingleLine(true);
+            setEllipsize(TextUtils.TruncateAt.END);
+            ZwdUi.styleBrushButton(this, ProfileActivity.this, ZwdDrawables.BrushButtonDrawable.Variant.SECONDARY,
+                    R.color.field, R.color.text_main, R.color.outline);
+            ZwdUi.attachRitualPress(this);
             if (emptyLabel != null) {
                 setValue("");
             }
@@ -1490,31 +2277,24 @@ public final class ProfileActivity extends Activity {
                 labels.put("", emptyLabel);
             }
 
-            AlertDialog.Builder dialogBuilder = new AlertDialog.Builder(ProfileActivity.this)
-                    .setTitle("选择" + title)
+            AlertDialog.Builder dialogBuilder = ZwdUi.dialogBuilder(ProfileActivity.this, "选择" + title, null)
                     .setNegativeButton("取消", null);
             if (emptyLabel == null) {
                 CharSequence[] items = keys.stream().map(labels::get).toArray(CharSequence[]::new);
-                dialogBuilder.setSingleChoiceItems(items, keys.indexOf(value), (dialog, position) -> {
+                AlertDialog dialog = dialogBuilder.setSingleChoiceItems(items, keys.indexOf(value), (d, position) -> {
                     choose(keys.get(position));
-                    dialog.dismiss();
+                    d.dismiss();
                 }).show();
+                ZwdUi.styleDialog(ProfileActivity.this, dialog);
                 return;
             }
 
-            LinearLayout content = column();
-            SearchView search = new SearchView(ProfileActivity.this);
-            search.setIconifiedByDefault(false);
-            search.setQueryHint("搜索" + title);
-            add(content, search, 0);
+            LinearLayout content = ZwdUi.column(ProfileActivity.this);
+            content.setPadding(dp(16), dp(8), dp(16), dp(4));
+            List<String> matches = new ArrayList<>();
             ListView list = new ListView(ProfileActivity.this);
-            int height = Math.min(dp(360), getResources().getDisplayMetrics().heightPixels / 2);
-            content.addView(list, new LinearLayout.LayoutParams(MATCH, height));
-            list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
             ArrayAdapter<String> adapter = new ArrayAdapter<>(ProfileActivity.this,
                     android.R.layout.simple_list_item_single_choice);
-            list.setAdapter(adapter);
-            List<String> matches = new ArrayList<>();
             Consumer<String> updateResults = query -> {
                 String term = query.trim().toLowerCase(Locale.ROOT);
                 matches.clear();
@@ -1535,54 +2315,130 @@ public final class ProfileActivity extends Activity {
                 }
                 list.setSelection(term.isEmpty() && selected >= 0 ? selected : 0);
             };
-            updateResults.accept("");
-            search.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
-                @Override
-                public boolean onQueryTextChange(String query) {
-                    updateResults.accept(query);
-                    return true;
-                }
 
-                @Override
-                public boolean onQueryTextSubmit(String query) {
-                    search.clearFocus();
-                    return true;
-                }
-            });
+            ZwdUi.SearchBoxHolder searchHolder = ZwdUi.searchBox(ProfileActivity.this, "搜索" + title, updateResults);
+            ZwdUi.add(content, searchHolder.container, 0);
+
+            int height = Math.min(dp(360), getResources().getDisplayMetrics().heightPixels / 2);
+            LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(MATCH, height);
+            listLp.topMargin = dp(8);
+            content.addView(list, listLp);
+            list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+            list.setAdapter(adapter);
+            updateResults.accept("");
+
             AlertDialog dialog = dialogBuilder.setView(content).create();
             list.setOnItemClickListener((parent, view, position, id) -> {
                 choose(matches.get(position));
                 dialog.dismiss();
             });
             dialog.show();
+            ZwdUi.styleDialog(ProfileActivity.this, dialog);
         }
 
         private void choose(String selection) {
             if (!selection.equals(value)) {
                 setValue(selection);
                 markEdited();
+                updateMaskPreview(true);
             }
         }
     }
 
-    private GradientDrawable rounded(int fill, int radius, int outline) {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(getColor(fill));
-        background.setCornerRadius(dp(radius));
-        if (outline != 0) {
-            background.setStroke(dp(1), getColor(outline));
+    private final class ConfiguredIconsRow extends LinearLayout {
+        private final Paint threadPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint knotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path threadPath = new Path();
+
+        ConfiguredIconsRow(Context context) {
+            super(context);
+            setWillNotDraw(false);
+            setClipChildren(false);
+            setClipToPadding(false);
+            threadPaint.setStyle(Paint.Style.STROKE);
+            threadPaint.setStrokeCap(Paint.Cap.ROUND);
+            threadPaint.setStrokeWidth(ZwdDrawables.dpF(context, 1.15f));
+            threadPaint.setColor(context.getColor(R.color.blood_thread));
+            knotPaint.setStyle(Paint.Style.FILL);
+            knotPaint.setColor(context.getColor(R.color.blood_fresh));
         }
-        return background;
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int count = getChildCount();
+            List<View> imgs = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                View child = getChildAt(i);
+                if (child instanceof ImageView && child.getVisibility() == VISIBLE) {
+                    imgs.add(child);
+                }
+            }
+            if (imgs.size() < 2) return;
+            int a = Math.round(205 * (0.45f + 0.55f * ZwdBloodTheme.intensity(getContext())));
+            threadPaint.setAlpha(a);
+            knotPaint.setAlpha(a);
+            for (int i = 0; i < imgs.size() - 1; i++) {
+                View v1 = imgs.get(i);
+                View v2 = imgs.get(i + 1);
+                float sx = v1.getLeft() + v1.getWidth() * 0.5f;
+                float sy = v1.getTop() + v1.getHeight() * 0.5f;
+                float ex = v2.getLeft() + v2.getWidth() * 0.5f;
+                float ey = v2.getTop() + v2.getHeight() * 0.5f;
+                float sag = dp(i % 2 == 0 ? 7 : -6);
+                threadPath.reset();
+                threadPath.moveTo(sx, sy);
+                threadPath.quadTo((sx + ex) * 0.5f, (sy + ey) * 0.5f + sag, ex, ey);
+                canvas.drawPath(threadPath, threadPaint);
+                canvas.drawCircle(sx, sy, ZwdDrawables.dpF(getContext(), 1.5f), knotPaint);
+            }
+        }
     }
 
-    private void add(LinearLayout parent, View child, int margin) {
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(MATCH, WRAP);
-        layout.topMargin = dp(margin);
-        parent.addView(child, layout);
+    private final class TemplateRopeStrip extends LinearLayout {
+        private final Paint ropePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint knotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path ropePath = new Path();
+
+        TemplateRopeStrip(Context context) {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setWillNotDraw(false);
+            ropePaint.setStyle(Paint.Style.STROKE);
+            ropePaint.setStrokeCap(Paint.Cap.ROUND);
+            ropePaint.setStrokeWidth(ZwdDrawables.dpF(context, 1.4f));
+            ropePaint.setColor(context.getColor(R.color.blood_thread));
+            knotPaint.setStyle(Paint.Style.FILL);
+            knotPaint.setColor(context.getColor(R.color.blood_fresh));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            if (w <= 0f) return;
+            float baseY = ZwdDrawables.dpF(getContext(), 10f);
+            ropePath.reset();
+            ropePath.moveTo(0f, baseY - ZwdDrawables.dpF(getContext(), 2f));
+            int count = getChildCount();
+            if (count <= 0) {
+                ropePath.quadTo(w * 0.5f, baseY + ZwdDrawables.dpF(getContext(), 5f), w, baseY);
+                canvas.drawPath(ropePath, ropePaint);
+                return;
+            }
+            for (int i = 0; i < count; i++) {
+                View child = getChildAt(i);
+                float cx = child.getLeft() + child.getWidth() * 0.5f;
+                float sag = ZwdDrawables.dpF(getContext(), (i % 2 == 0) ? 3.5f : 6.0f);
+                ropePath.lineTo(cx, baseY + sag);
+                canvas.drawCircle(cx, baseY + sag, ZwdDrawables.dpF(getContext(), 2.1f), knotPaint);
+            }
+            ropePath.lineTo(w, baseY - ZwdDrawables.dpF(getContext(), 1f));
+            canvas.drawPath(ropePath, ropePaint);
+        }
     }
 
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return ZwdDrawables.dp(this, value);
     }
-
 }

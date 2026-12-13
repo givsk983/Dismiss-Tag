@@ -478,8 +478,9 @@ public final class SystemLocationService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, SystemLocationActivity.class), flags);
         PendingIntent stop = PendingIntent.getService(this, 0, new Intent(this, SystemLocationService.class)
                 .setAction(STOP), flags);
-        return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_privacy)
-                .setContentTitle("Root 系统虚拟定位").setContentText(summary).setOngoing(true)
+        return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_location)
+                .setColor(getColor(R.color.accent))
+                .setContentTitle("坐忘道 · 移形换位（Root）").setContentText(summary).setOngoing(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentIntent(open).addAction(new Notification.Action.Builder(null, "停止定位", stop).build()).build();
     }

@@ -1,24 +1,53 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="96dp" android:height="96dp"
     android:viewportWidth="96" android:viewportHeight="96">
-    <path android:fillColor="#211619"
-        android:pathData="M20,0H76Q96,0 96,20V76Q96,96 76,96H20Q0,96 0,76V20Q0,0 20,0Z" />
-    <path android:fillColor="#00000000" android:strokeColor="#805047" android:strokeWidth="1.2"
-        android:pathData="M10,31V19Q10,10 19,10H31M65,10H77Q86,10 86,19V31M86,65V77Q86,86 77,86H65M31,86H19Q10,86 10,77V65" />
-    <path android:fillColor="#B74637"
-        android:pathData="M48,12L51,15L48,18L45,15ZM12,48L15,45L18,48L15,51ZM78,48L81,45L84,48L81,51ZM48,78L51,81L48,84L45,81Z" />
-    <group android:rotation="-9" android:pivotX="48" android:pivotY="48">
-        <path android:fillColor="#713629"
-            android:pathData="M31,23H66Q73,23 73,30V71Q73,78 66,78H31Q24,78 24,71V30Q24,23 31,23Z" />
-        <path android:fillColor="#CCAA85"
-            android:pathData="M31,19H65Q72,19 72,26V67Q72,74 65,74H31Q24,74 24,67V26Q24,19 31,19Z" />
-        <path android:fillColor="#F6E5C8"
-            android:pathData="M31,19H65Q72,19 72,26V64Q72,71 65,71H31Q24,71 24,64V26Q24,19 31,19Z" />
-        <path android:fillColor="#00000000" android:strokeColor="#CEB596" android:strokeWidth="1"
-            android:pathData="M32,23H64Q68,23 68,27V63Q68,67 64,67H32Q28,67 28,63V27Q28,23 32,23Z" />
-        <path android:fillColor="#9C2E26" android:fillType="evenOdd"
-            android:pathData="M33,36L63,34L62,52L34,54ZM38,40L39,49L57,48L58,39Z" />
-        <path android:fillColor="#A7352B"
-            android:pathData="M46,29L52,27L50,62L45,64Z" />
+    <!-- Pitch-black soot field -->
+    <path android:fillColor="#090608"
+        android:pathData="M0,0H96V96H0Z" />
+    <!-- Asymmetric dying blood-moon haze -->
+    <path android:fillColor="#3A060A"
+        android:pathData="M49,14A34,34 0 1,0 49,82A34,34 0 1,0 49,14Z" />
+    <path android:fillColor="#550A0F"
+        android:pathData="M48,25A22,22 0 1,0 48,69A22,22 0 1,0 48,25Z" />
+    <!-- Frayed hanging crimson puppet threads from top -->
+    <path android:fillColor="#00000000" android:strokeColor="#B88C1218" android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M29,0Q32,12 31,24M51,0Q49,10 50,20M65,0Q62,14 63,25" />
+    <path android:fillColor="#C4141A"
+        android:pathData="M29.5,24A1.6,1.6 0 1,0 32.7,24A1.6,1.6 0 1,0 29.5,24ZM48.5,20A1.5,1.5 0 1,0 51.5,20A1.5,1.5 0 1,0 48.5,20Z" />
+    <!-- Crooked chipped bone tile with deep fissure and peering slit eye -->
+    <group android:rotation="-10" android:pivotX="48" android:pivotY="48">
+        <!-- Deep drop shadow -->
+        <path android:fillColor="#99020102"
+            android:pathData="M26,23L65,22L72,31L70,74L60,78L27,76L23,66Z" />
+        <!-- Aged bone edge -->
+        <path android:fillColor="#877660"
+            android:pathData="M26,20L64,19L71,28L69,71L59,75L26,73L22,63Z" />
+        <!-- Chipped weathered bone face (irregular silhouette, corner bite top-right) -->
+        <path android:fillColor="#DDD2BD"
+            android:pathData="M25,18L59,17L62,22L69,24L67,67L57,71L25,69L21,59L23,32Z" />
+        <!-- Inner weathered groove -->
+        <path android:fillColor="#00000000" android:strokeColor="#6E5F4C" android:strokeWidth="0.9"
+            android:pathData="M28,22L57,21L64,27L63,64L28,66Z" />
+        <!-- Carved crimson 红中 glyph -->
+        <path android:fillColor="#961015" android:fillType="evenOdd"
+            android:pathData="M31,35L60,33L59,51L32,53ZM36,39L37,48L54,47L55,38Z" />
+        <path android:fillColor="#B51218"
+            android:pathData="M43,27L49,25L47,62L42,64Z" />
+        <!-- Deep splitting dark chasm on right-center face -->
+        <path android:fillColor="#110406"
+            android:pathData="M56,22L61,32L55,41L59,52L51,66L48,54L52,42L49,33Z" />
+        <!-- Recursive branching blood cracks -->
+        <path android:fillColor="#00000000" android:strokeColor="#5A080C" android:strokeWidth="1.9"
+            android:strokeLineCap="round"
+            android:pathData="M65,24L59,31L54,40L58,52L51,65M54,40L44,44M59,31L51,26" />
+        <path android:fillColor="#00000000" android:strokeColor="#C4141A" android:strokeWidth="0.9"
+            android:strokeLineCap="round"
+            android:pathData="M65,24L59,31L54,40L58,52L51,65M54,40L44,44M59,31L51,26" />
+        <!-- Peering sclera + crimson slit-pupil inside the fissure -->
+        <path android:fillColor="#E6DCCB"
+            android:pathData="M51,42Q55,39 58,42Q55,45 51,42Z" />
+        <path android:fillColor="#DC1E25"
+            android:pathData="M54.3,40.2L55.2,40.2L54.9,43.8L54.0,43.8Z" />
     </group>
 </vector>

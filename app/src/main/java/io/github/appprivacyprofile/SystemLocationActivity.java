@@ -7,25 +7,24 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.location.Location;
 import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.SpannableString;
+import android.text.TextWatcher;
 import android.text.method.LinkMovementMethod;
 import android.text.style.URLSpan;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -40,100 +39,204 @@ public final class SystemLocationActivity extends Activity {
     private static final String NOTIFICATION_REQUESTED = "notification_permission_requested";
     private final SharedPreferences.OnSharedPreferenceChangeListener locationObserver =
             (preferences, key) -> renderLocationState();
+
+    private ZwdUi.TopBar topBar;
+    private ZwdDrawables.StageBackdropDrawable pageBackdrop;
+    private ZwdHorrorOverlay horrorOverlay;
+    private ZwdDrawables.TornFolioDrawable controlCardPlate;
+    private ZwdLocationRadarCard radarCard;
     private EditText latitude;
     private EditText longitude;
     private TextView locationStatus;
     private Button stopLocation;
-    private Switch matchCell;
-    private Switch syncGoogle;
+    private Button cellKeyButton;
+    private ZwdSwitchRow matchCell;
+    private ZwdSwitchRow syncGoogle;
     private SharedPreferences locationState;
     private MapPicker mapPicker;
 
-    @Override protected void onCreate(Bundle saved) {
+    @Override
+    protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         locationState = SystemLocationService.state(this);
+
+        FrameLayout rootStack = new FrameLayout(this);
+        LinearLayout root = ZwdUi.column(this);
+        pageBackdrop = ZwdDrawables.stageBackdrop(this, "遁");
+        root.setBackground(pageBackdrop);
+        rootStack.addView(root, new FrameLayout.LayoutParams(ZwdUi.MATCH, ZwdUi.MATCH));
+
+        horrorOverlay = new ZwdHorrorOverlay(this);
+        rootStack.addView(horrorOverlay, new FrameLayout.LayoutParams(ZwdUi.MATCH, ZwdUi.MATCH));
+
+        topBar = ZwdUi.topBar(this, "‹ 戏台", "移形换位 · Root", this::finish);
+        root.addView(topBar.root, new LinearLayout.LayoutParams(ZwdUi.MATCH, ZwdUi.WRAP));
+
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        LinearLayout page = column();
-        page.setPadding(dp(16), dp(10), dp(16), dp(24));
-        scroll.addView(page);
-        setContentView(scroll);
+        scroll.setClipToPadding(false);
+        scroll.setClipChildren(false);
+        root.addView(scroll, new LinearLayout.LayoutParams(ZwdUi.MATCH, 0, 1));
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) ->
+                pageBackdrop.setScrollTension(Math.min(1f, Math.max(0f, scrollY / ZwdDrawables.dpF(this, 360f)))));
 
-        button(page, "返回", this::finish, false);
-        LinearLayout position = card(page);
-        add(position, label("系统虚拟定位", 22, true), 0);
-        add(position, label("需要 Root 授权。系统会标记模拟位置。", 14, false), 6);
-        latitude = field(position, "纬度（−90 至 90）", "例如 39.9042", true);
-        longitude = field(position, "经度（−180 至 180）", "例如 116.4074", true);
+        LinearLayout page = ZwdUi.column(this);
+        page.setPadding(dp(14), dp(12), dp(14), dp(24));
+        page.setClipChildren(false);
+        page.setClipToPadding(false);
+        page.setFocusableInTouchMode(true);
+        page.requestFocus();
+        scroll.addView(page, new ScrollView.LayoutParams(ZwdUi.MATCH, ZwdUi.WRAP));
+        setContentView(rootStack);
+
+        // Card 1: Haunted Fengshui Scrying Mirror & Blood Compass
+        radarCard = new ZwdLocationRadarCard(this,
+                () -> mapPicker = new MapPicker(this, value(latitude), value(longitude), (lat, lon) -> {
+                    latitude.setText(lat);
+                    longitude.setText(lon);
+                }));
+        ZwdUi.add(page, radarCard, 0);
+
+        // Card 2: Manual Coordinates (Dossier Sheet)
+        LinearLayout coordsCard = ZwdUi.card(this, page, 12,
+                ZwdDrawables.TornFolioDrawable.Style.DOSSIER_SHEET, "标", false, 0x9601L);
+        ZwdUi.add(coordsCard, ZwdUi.sectionRibbon(this, "经", "手填坐标", null,
+                () -> ZwdUi.styleDialog(this, ZwdUi.dialogBuilder(this, "系统虚拟定位说明",
+                                "需要 Root 授权以发布系统级模拟位置，定位结果附带系统模拟标记。\n\n"
+                                        + "在地图选点或手填 WGS84 坐标后，点击「启动 / 更新定位」即可生效。")
+                        .setPositiveButton("知道了", null)
+                        .show())), 0);
+
+        LinearLayout coordRow = ZwdUi.row(this);
+        ZwdUi.add(coordsCard, coordRow, 8);
+
+        LinearLayout latCol = ZwdUi.column(this);
+        LinearLayout.LayoutParams latLp = new LinearLayout.LayoutParams(0, ZwdUi.WRAP, 1f);
+        latLp.setMarginEnd(dp(8));
+        coordRow.addView(latCol, latLp);
+        latitude = coordinateField(latCol, "纬度（−90 至 90）", "39.9042");
+
+        LinearLayout lonCol = ZwdUi.column(this);
+        coordRow.addView(lonCol, new LinearLayout.LayoutParams(0, ZwdUi.WRAP, 1f));
+        longitude = coordinateField(lonCol, "经度（−180 至 180）", "116.4074");
+
+        TextWatcher coordWatcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                radarCard.setCoordinates(value(latitude), value(longitude));
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        };
+        latitude.addTextChangedListener(coordWatcher);
+        longitude.addTextChangedListener(coordWatcher);
+
         latitude.setText(locationState.getString(SystemLocationService.LATITUDE, ""));
         longitude.setText(locationState.getString(SystemLocationService.LONGITUDE, ""));
-        button(position, "在地图上选点", () -> mapPicker = new MapPicker(this, value(latitude), value(longitude), (lat, lon) -> {
-            latitude.setText(lat);
-            longitude.setText(lon);
-        }), false);
-        syncGoogle = new Switch(this);
-        syncGoogle.setText("同步 Google Play 融合定位");
-        syncGoogle.setTextColor(getColor(R.color.text_main));
-        syncGoogle.setMinHeight(dp(48));
-        syncGoogle.setChecked(locationState.getBoolean(SystemLocationService.SYNC_GOOGLE, false));
-        syncGoogle.setOnCheckedChangeListener((view, checked) ->
-                locationState.edit().putBoolean(SystemLocationService.SYNC_GOOGLE, checked).apply());
-        add(position, syncGoogle, 8);
-        add(position, label("影响所有使用 Google Play 定位的应用。停止定位时退出模拟模式。", 13, false), 0);
-        matchCell = new Switch(this);
-        matchCell.setText("定位时同步附近 LTE 小区");
-        matchCell.setTextColor(getColor(R.color.text_main));
-        matchCell.setMinHeight(dp(48));
-        matchCell.setChecked(locationState.getBoolean(SystemLocationService.MATCH_CELL, false));
-        matchCell.setOnCheckedChangeListener((view, checked) ->
-                locationState.edit().putBoolean(SystemLocationService.MATCH_CELL, checked).apply());
-        add(position, matchCell, 8);
-        button(position, "设置 OpenCellID Key", this::configureCellLookup, false);
-        button(position, "开始 / 更新定位", this::startLocation, true);
-        locationStatus = label("", 14, false);
-        locationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(position, locationStatus, 8);
-        button(position, "检查系统定位", this::checkSystemLocation, false);
-        stopLocation = button(position, "停止定位", () -> sendLocationCommand(SystemLocationService.STOP), false);
 
-        add(position, label("开始或更新定位时，使用选定坐标查询 OpenCellID 附近的小区。"
-                + "基站模拟需要 LSPosed 的「系统框架」和「电话服务」作用域。", 13, false), 0);
+        // Card 3: Sync Options (Funeral Slip)
+        LinearLayout syncCard = ZwdUi.card(this, page, 12,
+                ZwdDrawables.TornFolioDrawable.Style.FUNERAL_SLIP, "联", false, 0x9602L);
+        ZwdUi.add(syncCard, ZwdUi.sectionRibbon(this, "联", "融合与基站", null, null), 0);
+
+        syncGoogle = new ZwdSwitchRow(this, "同步 Google Play 融合定位",
+                "接管使用 Google Play 定位的服务");
+        syncGoogle.setInfoTip("Google Play 融合定位",
+                "开启后会影响所有通过 Google Play 获取融合定位的应用，停止定位时自动退出模拟模式。\n\n首次启动会请求大致位置权限。");
+        syncGoogle.setChecked(locationState.getBoolean(SystemLocationService.SYNC_GOOGLE, false));
+        syncGoogle.setOnCheckedChangeListener((view, checked) -> {
+            locationState.edit().putBoolean(SystemLocationService.SYNC_GOOGLE, checked).apply();
+            radarCard.setLinkFlags(checked, matchCell.isChecked());
+        });
+        ZwdUi.add(syncCard, syncGoogle, 6);
+
+        ZwdUi.add(syncCard, ZwdDrawables.scarDivider(this, 0x9611L), 2);
+
+        matchCell = new ZwdSwitchRow(this, "定位时同步附近 LTE 小区",
+                "查询 OpenCellID 附近最近有效基站");
+        matchCell.setInfoTip("LTE 基站联动说明",
+                "开始或更新定位时查询选定坐标 900 米内的 OpenCellID LTE 记录。\n\n"
+                        + "需要在 LSPosed 勾选「系统框架」和「电话服务（com.android.phone）」并重启设备。\n\n"
+                        + "Key 仅保存于本机并用于向 OpenCellID 请求数据。");
+        matchCell.setChecked(locationState.getBoolean(SystemLocationService.MATCH_CELL, false));
+        matchCell.setOnCheckedChangeListener((view, checked) -> {
+            locationState.edit().putBoolean(SystemLocationService.MATCH_CELL, checked).apply();
+            radarCard.setLinkFlags(syncGoogle.isChecked(), checked);
+        });
+        ZwdUi.add(syncCard, matchCell, 2);
+        radarCard.setLinkFlags(syncGoogle.isChecked(), matchCell.isChecked());
+
+        cellKeyButton = ZwdUi.button(this, "设置 OpenCellID Key", this::configureCellLookup);
+        ZwdUi.styleSecondary(cellKeyButton, this);
+        ZwdUi.add(syncCard, cellKeyButton, 10);
+
+        // Card 4: Ritual Control & Diagnostics (Charred Plaque)
+        LinearLayout controlCard = ZwdUi.card(this, page, 12,
+                ZwdDrawables.TornFolioDrawable.Style.CHARRED_PLAQUE, "阵", true, 0x9603L);
+        controlCardPlate = (ZwdDrawables.TornFolioDrawable) controlCard.getBackground();
+        ZwdUi.add(controlCard, ZwdUi.sectionRibbon(this, "阵", "执行与查验", null, null), 0);
+
+        locationStatus = ZwdUi.text(this, "", 13, R.color.text_main, true);
+        locationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        locationStatus.setBackground(ZwdDrawables.inkTroughDrawable(this, false, 0x9621L));
+        locationStatus.setPadding(dp(12), dp(9), dp(12), dp(10));
+        ZwdUi.add(controlCard, locationStatus, 10);
+
+        Button startBtn = ZwdUi.button(this, "启动 / 更新定位", this::startLocation);
+        ZwdUi.stylePrimary(startBtn, this);
+        ZwdUi.add(controlCard, startBtn, 12);
+
+        LinearLayout secondaryActions = ZwdUi.row(this);
+        ZwdUi.add(controlCard, secondaryActions, 8);
+
+        Button checkBtn = ZwdUi.button(this, "查验定位", this::checkSystemLocation);
+        ZwdUi.styleSecondary(checkBtn, this);
+        LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(0, ZwdUi.WRAP, 1f);
+        checkLp.setMarginEnd(dp(8));
+        secondaryActions.addView(checkBtn, checkLp);
+
+        stopLocation = ZwdUi.button(this, "停止定位", () -> sendLocationCommand(SystemLocationService.STOP));
+        secondaryActions.addView(stopLocation, new LinearLayout.LayoutParams(0, ZwdUi.WRAP, 1f));
+
         String credit = "基站数据来自 OpenCellID · CC BY-SA 4.0";
         SpannableString attribution = new SpannableString(credit);
         attribution.setSpan(new URLSpan("https://opencellid.org"), credit.indexOf("OpenCellID"),
                 credit.indexOf("OpenCellID") + "OpenCellID".length(), 0);
         attribution.setSpan(new URLSpan("https://creativecommons.org/licenses/by-sa/4.0/"),
                 credit.indexOf("CC BY-SA"), credit.length(), 0);
-        TextView source = label("", 12, false);
+        TextView source = ZwdUi.text(this, "", 11.5f, R.color.text_muted, false);
         source.setText(attribution);
+        source.setLinkTextColor(getColor(R.color.blood_fresh));
         source.setMovementMethod(LinkMovementMethod.getInstance());
-        add(position, source, 2);
+        ZwdUi.add(controlCard, source, 12);
 
-        page.setFocusableInTouchMode(true);
-        page.requestFocus();
         if (saved != null) {
             latitude.setText(saved.getString(SystemLocationService.LATITUDE, ""));
             longitude.setText(saved.getString(SystemLocationService.LONGITUDE, ""));
         }
+        radarCard.setCoordinates(value(latitude), value(longitude));
     }
 
-    @Override protected void onStart() {
+    @Override
+    protected void onStart() {
         super.onStart();
         locationState.registerOnSharedPreferenceChangeListener(locationObserver);
         renderLocationState();
     }
 
-    @Override protected void onStop() {
+    @Override
+    protected void onStop() {
         locationState.unregisterOnSharedPreferenceChangeListener(locationObserver);
         super.onStop();
     }
 
-    @Override protected void onDestroy() {
+    @Override
+    protected void onDestroy() {
         if (mapPicker != null) mapPicker.close();
         super.onDestroy();
     }
 
-    @Override protected void onSaveInstanceState(Bundle out) {
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString(SystemLocationService.LATITUDE, value(latitude));
         out.putString(SystemLocationService.LONGITUDE, value(longitude));
@@ -184,6 +287,8 @@ public final class SystemLocationActivity extends Activity {
     private boolean sendLocationCommand(String action) {
         try {
             if (SystemLocationService.STOP.equals(action)) {
+                ZwdBloodTheme.hapticDanger(stopLocation);
+                if (horrorOverlay != null) horrorOverlay.triggerTraumaFlash(true);
                 SystemLocationService.requestStop(this);
                 stopLocation.setEnabled(false);
             } else {
@@ -195,6 +300,8 @@ public final class SystemLocationActivity extends Activity {
                         .putExtra(SystemLocationService.LATITUDE, lat).putExtra(SystemLocationService.LONGITUDE, lon)
                         .putExtra(SystemLocationService.MATCH_CELL, matchCell.isChecked())
                         .putExtra(SystemLocationService.SYNC_GOOGLE, syncGoogle.isChecked()));
+                ZwdBloodTheme.hapticHeartbeat(radarCard);
+                if (horrorOverlay != null) horrorOverlay.triggerTraumaFlash(true);
             }
             locationStatus.setText("正在处理系统定位…");
             return true;
@@ -206,21 +313,71 @@ public final class SystemLocationActivity extends Activity {
 
     private void renderLocationState() {
         boolean active = SystemLocationService.running();
+        boolean starting = SystemLocationService.starting();
+        boolean stopping = SystemLocationService.stopping();
         boolean pending = SystemLocationService.cleanupPending(locationState);
-        stopLocation.setEnabled(SystemLocationService.hasSession(locationState) && !SystemLocationService.stopping());
+        boolean canStop = SystemLocationService.hasSession(locationState) && !stopping;
+
+        stopLocation.setEnabled(canStop);
         stopLocation.setText(SystemLocationService.stopLabel(locationState));
+        ZwdUi.styleBrushButton(stopLocation, this,
+                canStop ? ZwdDrawables.BrushButtonDrawable.Variant.DANGER
+                        : ZwdDrawables.BrushButtonDrawable.Variant.SECONDARY,
+                canStop ? R.color.danger_soft : R.color.field,
+                canStop ? R.color.danger : R.color.text_muted,
+                canStop ? R.color.blood_fresh : R.color.outline_subtle);
+
+        boolean hasKey = !locationState.getString(SystemLocationService.CELL_KEY, "").isEmpty();
+        cellKeyButton.setText(hasKey ? "● OpenCellID Key 已配置（点击修改）" : "设置 OpenCellID Key");
+
         String status = locationState.getString(SystemLocationService.STATUS, "系统虚拟定位未启用。");
-        if (!active && !SystemLocationService.starting() && !SystemLocationService.stopping()
-                && status.startsWith("正在")) {
-            status = pending ? "上次定位会话已中断。可恢复系统定位设置，或重新开始。" : "系统虚拟定位未启用。";
+        if (!active && !starting && !stopping && status.startsWith("正在")) {
+            status = pending ? "上次定位会话已中断，可点击恢复系统定位设置。" : "系统虚拟定位未启用。";
         }
         locationStatus.setText(status);
+
+        boolean alertState = pending || stopping || status.contains("失败")
+                || status.contains("中断") || status.contains("待恢复");
+        if (alertState) {
+            locationStatus.setBackground(ZwdDrawables.omenBannerDrawable(this, true, 0x9622L));
+            locationStatus.setTextColor(getColor(R.color.danger));
+            locationStatus.setPadding(dp(24), dp(9), dp(12), dp(9));
+        } else {
+            locationStatus.setBackground(ZwdDrawables.inkTroughDrawable(this, active, 0x9621L));
+            locationStatus.setTextColor(getColor(R.color.text_main));
+            locationStatus.setPadding(dp(12), dp(9), dp(12), dp(10));
+        }
+        float dread = (active || starting) ? 0.92f : 0.28f;
+        if (pageBackdrop != null) pageBackdrop.setBloodLevel(dread);
+        if (horrorOverlay != null) horrorOverlay.setDreadLevel(dread);
+        if (controlCardPlate != null) {
+            controlCardPlate.bloodSeep(active ? 0.72f : 0.16f)
+                    .crackLevel(active ? 0.72f : 0.16f)
+                    .drips(active);
+        }
+
+        if (stopping) {
+            topBar.setBadge("恢复中", R.color.warning_bg, R.color.warning_text, R.color.gold);
+            radarCard.setStatus("恢复中", R.color.warning_bg, R.color.warning_text, R.color.gold, false);
+        } else if (starting) {
+            topBar.setBadge("启动中", R.color.warning_bg, R.color.warning_text, R.color.gold);
+            radarCard.setStatus("启动中", R.color.warning_bg, R.color.warning_text, R.color.gold, true);
+        } else if (active) {
+            topBar.setBadge("遁形中", R.color.jade_soft, R.color.jade, R.color.jade);
+            radarCard.setStatus("● 遁形中", R.color.jade_soft, R.color.jade, R.color.jade, true);
+        } else if (pending) {
+            topBar.setBadge("待恢复", R.color.warning_bg, R.color.warning_text, R.color.gold);
+            radarCard.setStatus("待恢复", R.color.warning_bg, R.color.warning_text, R.color.gold, false);
+        } else {
+            topBar.setBadge("待命", R.color.field, R.color.text_muted, R.color.outline);
+            radarCard.setStatus("待命", R.color.field, R.color.text_muted, R.color.outline, false);
+        }
     }
 
     private void checkSystemLocation() {
         LocationManager manager = getSystemService(LocationManager.class);
         if (!SystemLocationService.running()) {
-            showLocationCheck("系统虚拟定位未运行。请先点「开始 / 更新定位」。");
+            showLocationCheck("系统虚拟定位未运行。请先点「启动 / 更新定位」。");
         } else if (Build.VERSION.SDK_INT >= 28 && !manager.isLocationEnabled()) {
             showLocationCheck("Android 的位置开关已关闭。开启后可检查系统定位结果。");
         } else if (GoogleFusedLocation.hasLocationPermission(this)) {
@@ -243,7 +400,8 @@ public final class SystemLocationActivity extends Activity {
         if (mapPicker == picker) mapPicker = null;
     }
 
-    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == NOTIFICATION_PERMISSION) {
             startLocation(true);
@@ -304,28 +462,38 @@ public final class SystemLocationActivity extends Activity {
     }
 
     private AlertDialog showLocationCheck(String message) {
-        return new AlertDialog.Builder(this).setTitle("系统定位检查").setMessage(message)
+        AlertDialog dialog = ZwdUi.dialogBuilder(this, "系统定位查验", message)
                 .setPositiveButton(android.R.string.ok, null).show();
+        return ZwdUi.styleDialog(this, dialog);
     }
 
     private void configureCellLookup() {
-        LinearLayout form = column();
-        form.setPadding(dp(24), 0, dp(24), 0);
+        LinearLayout form = ZwdUi.column(this);
+        form.setPadding(dp(20), dp(8), dp(20), dp(4));
         EditText key = new EditText(this);
         key.setSingleLine(true);
         key.setHint("OpenCellID API Key");
+        key.setTextColor(getColor(R.color.text_main));
+        key.setHintTextColor(getColor(R.color.text_muted));
+        key.setMinHeight(dp(48));
+        key.setPadding(dp(14), dp(8), dp(14), dp(10));
+        key.setBackground(ZwdDrawables.inkTroughDrawable(this, false, 0x9641L));
+        key.setOnFocusChangeListener((v, focused) ->
+                v.setBackground(ZwdDrawables.inkTroughDrawable(this, focused, 0x9641L)));
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setText(locationState.getString(SystemLocationService.CELL_KEY, ""));
-        add(form, key, 0);
-        AlertDialog settings = new AlertDialog.Builder(this).setTitle("OpenCellID 基站匹配")
-                .setMessage("请粘贴账户后台 API Access Tokens 中显示的完整 Token，包含 pk. 前缀。\n"
-                        + "启用同步后，开始或更新定位会把选定坐标附近的范围发送给 OpenCellID。"
-                        + "Key 保存在本机，仅提交给 OpenCellID。清空 Key 并保存即可移除。")
+        ZwdUi.add(form, key, 0);
+
+        AlertDialog settings = ZwdUi.dialogBuilder(this, "OpenCellID 基站匹配",
+                        "请粘贴账户后台 API Access Tokens 中显示的完整 Token，包含 pk. 前缀。\n"
+                                + "启用同步后，开始或更新定位会把选定坐标附近的范围发送给 OpenCellID。"
+                                + "Key 保存在本机，仅提交给 OpenCellID。清空 Key 并保存即可移除。")
                 .setView(form).setNegativeButton("取消", null)
                 .setNeutralButton("获取 Key", (dialog, which) ->
                         open("https://docs.opencellid.org/docs/getting-started/first-lookup"))
                 .setPositiveButton("保存", null).create();
         settings.show();
+        ZwdUi.styleDialog(this, settings);
         settings.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String value = value(key);
             if (!value.isEmpty() && (value.length() > 128 || !value.matches("(?:pk\\.)?[A-Za-z0-9_-]+"))) {
@@ -334,6 +502,8 @@ public final class SystemLocationActivity extends Activity {
             }
             locationState.edit().putString(SystemLocationService.CELL_KEY, value).apply();
             matchCell.setChecked(!value.isEmpty());
+            radarCard.setLinkFlags(syncGoogle.isChecked(), matchCell.isChecked());
+            renderLocationState();
             settings.dismiss();
         });
     }
@@ -346,68 +516,15 @@ public final class SystemLocationActivity extends Activity {
         }
     }
 
-    private EditText field(LinearLayout group, String title, String hint, boolean coordinate) {
-        TextView caption = label(title, 14, true);
-        add(group, caption, 8);
-        EditText input = new EditText(this);
-        input.setId(View.generateViewId());
-        caption.setLabelFor(input.getId());
-        input.setSingleLine(true);
-        input.setTextColor(getColor(R.color.text_main));
-        input.setHintTextColor(getColor(R.color.text_muted));
-        input.setHint(hint);
+    private EditText coordinateField(LinearLayout group, String title, String hint) {
+        EditText input = ZwdUi.inputField(this, group, title, hint, 0);
         input.setInputType(InputType.TYPE_CLASS_NUMBER
-                | (coordinate ? InputType.TYPE_NUMBER_FLAG_SIGNED | InputType.TYPE_NUMBER_FLAG_DECIMAL : 0));
-        add(group, input, 0);
+                | InputType.TYPE_NUMBER_FLAG_SIGNED | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         return input;
     }
 
-    private LinearLayout card(LinearLayout page) {
-        LinearLayout card = column();
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(getColor(R.color.surface));
-        background.setStroke(dp(1), getColor(R.color.outline));
-        background.setCornerRadius(dp(10));
-        card.setBackground(background);
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        add(page, card, 12);
-        return card;
-    }
-
-    private Button button(LinearLayout group, String title, Runnable action, boolean primary) {
-        Button button = new Button(this);
-        button.setText(title);
-        button.setAllCaps(false);
-        button.setBackgroundTintList(ColorStateList.valueOf(getColor(primary ? R.color.accent : R.color.field)));
-        button.setTextColor(getColor(primary ? R.color.on_accent : R.color.accent));
-        button.setOnClickListener(view -> action.run());
-        add(group, button, 4);
-        return button;
-    }
-
-    private TextView label(String title, int size, boolean bold) {
-        TextView view = new TextView(this);
-        view.setText(title);
-        view.setTextSize(size);
-        view.setTextColor(getColor(bold ? R.color.text_main : R.color.text_muted));
-        if (bold) view.setTypeface(view.getTypeface(), Typeface.BOLD);
-        return view;
-    }
-
-    private LinearLayout column() {
-        LinearLayout group = new LinearLayout(this);
-        group.setOrientation(LinearLayout.VERTICAL);
-        return group;
-    }
-
-    private void add(LinearLayout group, View child, int margin) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(margin);
-        group.addView(child, params);
-    }
-
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return ZwdDrawables.dp(this, value);
     }
 
     private static String value(EditText field) {
